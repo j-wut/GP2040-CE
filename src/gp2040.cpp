@@ -302,18 +302,6 @@ void __not_in_flash_func(GP2040::run)() {
 		// Process USB Host on Core0
 		USBHostManager::getInstance().process();
 
-		// Config Loop (Web-Config skips Core0 add-ons)
-		if (configMode == true) {
-			if (heTriggerAddon) {
-				heTriggerAddon->configModeProcess();
-				processedGamepad->state.heTriggers = gamepad->state.heTriggers;
-			}
-			inputDriver->process(gamepad);
-			rebootHotkeys.process(gamepad, configMode);
-			checkSaveRebootState();
-			continue;
-		}
-
 		// Pre-Process add-ons for MPGS
 		addons.PreprocessAddons();
 
@@ -344,6 +332,15 @@ void __not_in_flash_func(GP2040::run)() {
 			gamepad->state.buttons = buttons;
 			gamepad->state.dpad = dpad;
 		}
+
+		// Config Loop (Web-Config skips Core0 add-ons)
+		if (configMode == true) {
+			inputDriver->process(gamepad);
+			rebootHotkeys.process(gamepad, configMode);
+			checkSaveRebootState();
+			continue;
+		}
+
 
 		// TinyUSB Task update
 		tud_task();
