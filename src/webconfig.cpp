@@ -3543,6 +3543,7 @@ static std::string getJoystickCalibrationSample(Pin_t pinX, Pin_t pinY) {
         doc["error"] = "select valid ADC pins";
     } else {
         adc_init();
+        adc_set_clkdiv(0);
         doc["success"] = true;
         doc["pinX"] = pinX;
         doc["pinY"] = pinY;
@@ -3565,6 +3566,7 @@ std::string getJoystickCenter2() {
 std::string getBoardDefinition() {
     const size_t capacity = JSON_OBJECT_SIZE(100);
     DynamicJsonDocument doc(capacity);
+        adc_set_clkdiv(0);
     JsonObject root = doc.to<JsonObject>();
 
     GpioMappings& gpioMappings = Storage::getInstance().getGpioMappings();
