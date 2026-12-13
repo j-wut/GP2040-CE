@@ -20,10 +20,7 @@ import useProfilesStore, {
 } from '../Store/useProfilesStore';
 import { BUTTON_ACTIONS } from '../Data/Pins';
 import ContextualHelpOverlay from '../Components/ContextualHelpOverlay';
-import {
-	matrixSwitchName,
-	useKeyMatrixSwitches,
-} from '../Data/KeyMatrixSwitches';
+import { matrixSwitchName, useKeyMatrix } from '../Data/KeyMatrixSwitches';
 
 type PinOption = {
 	label: string;
@@ -122,21 +119,27 @@ function PinSelect({ mappingKey }: { mappingKey: string }) {
 	};
 
 	const { boardDefinition } = useBoardDefinition();
-	const matrixSwitches = useKeyMatrixSwitches();
+	const { switches: matrixSwitches, wirePins } = useKeyMatrix();
 	const getMatrixSwitch = (pin: number) =>
 		matrixSwitches.find((matrixSwitch) => matrixSwitch.pin === pin);
 
-	// real GPIOs, then the keyboard matrix switches above them
-	const gpioCount = boardDefinition.availablePins.length;
-	const PIN_OPTIONS: PinOption[] = [
-		...Array.from({ length: gpioCount }, (_, i) => ({
-			label: `GP${i}`,
-			value: i,
-		})),
-		...matrixSwitches
-			.filter(({ pin }) => pin >= gpioCount)
-			.map(({ pin }) => ({ label: `Pin ${pin}`, value: pin })),
-	];
+	// GPIO buttons, and with the matrix on, its switches in a group of their own
+	// (named by row and column; a matrix row/column GPIO is a wire, not an input)
+	const gpioOptions: PinOption[] = Array.from(
+		{ length: boardDefinition.availablePins.length },
+		(_, i) => ({ label: `GP${i}`, value: i }),
+	).filter(({ value }) => !wirePins.includes(value) && !getMatrixSwitch(value));
+	const matrixOptions: PinOption[] = matrixSwitches.map((matrixSwitch) => ({
+		label: matrixSwitchName(matrixSwitch),
+		value: matrixSwitch.pin,
+	}));
+	const PIN_OPTIONS = [...gpioOptions, ...matrixOptions];
+	const groupedPinOptions = matrixOptions.length
+		? [
+				{ label: t('BootModeMapping:gpio-group'), options: gpioOptions },
+				{ label: t('BootModeMapping:matrix-group'), options: matrixOptions },
+			]
+		: gpioOptions;
 
 	const values = PIN_OPTIONS.filter(({ value }) => pins.has(value));
 
@@ -173,12 +176,7 @@ function PinSelect({ mappingKey }: { mappingKey: string }) {
 	};
 
 	const getOptionLabel = (option: PinOption) => {
-		const matrixSwitch = getMatrixSwitch(option.value);
-		if (matrixSwitch) {
-			return `${option.label} (${t('BootModeMapping:matrix-switch', {
-				name: matrixSwitchName(matrixSwitch),
-			})})`;
-		}
+		if (getMatrixSwitch(option.value)) return option.label;
 		if (getPinAction(option.value) == BUTTON_ACTIONS.RESERVED) {
 			return `${option.label} (Reserved)`;
 		}
@@ -193,7 +191,7 @@ function PinSelect({ mappingKey }: { mappingKey: string }) {
 			<CustomSelect
 				isClearable={false}
 				isMulti={true}
-				options={PIN_OPTIONS}
+				options={groupedPinOptions}
 				isDisabled={false}
 				onChange={onChange}
 				value={values}

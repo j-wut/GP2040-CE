@@ -1,4 +1,5 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
+import { MultiValue } from 'react-select';
 import { Alert, Button, Col, Form, FormCheck, Row } from 'react-bootstrap';
 import { useTranslation } from 'react-i18next';
 import omit from 'lodash/omit';
@@ -18,8 +19,9 @@ import {
 import useProfilesStore, {
 	MAX_PROFILES,
 	MaskPayload,
+	PinsType,
 } from '../Store/useProfilesStore';
-import { NUM_INPUT_PINS } from '../Data/KeyMatrixSwitches';
+import { matrixSwitchName, NUM_INPUT_PINS } from '../Data/KeyMatrixSwitches';
 
 const UNMAPPED: MaskPayload = {
 	action: BUTTON_ACTIONS.NONE,
@@ -70,13 +72,124 @@ const packProfile = ({ custom, mappings }: MatrixProfile): PackedProfile => ({
 	buttonMasks: mappings.map(({ customButtonMask }) => customButtonMask >>> 0),
 });
 
-const parsePins = (text: string): number[] | null => {
-	const parts = text
-		.split(',')
-		.map((part) => part.trim())
-		.filter((part) => part.length > 0);
-	if (parts.some((part) => !/^\d+$/.test(part))) return null;
-	return parts.map((part) => parseInt(part, 10));
+type PinOption = {
+	value: number;
+	isDisabled: boolean;
+};
+
+const NUM_GPIOS = 30;
+
+// GPIOs a row/column list can use: any GPIO that isn't reserved or given to
+// another add-on (the matrix's own saved pins count as free), and isn't in the
+// other list.
+const getPinOptions = (
+	basePins: PinsType | undefined,
+	savedMatrixPins: number[],
+	otherList: number[],
+): PinOption[] =>
+	Array.from({ length: NUM_GPIOS }, (_, pin) => {
+		const mapping = basePins?.[
+			`pin${String(pin).padStart(2, '0')}` as keyof PinsType
+		] as MaskPayload | undefined;
+		const taken =
+			(mapping?.action === BUTTON_ACTIONS.RESERVED ||
+				mapping?.action === BUTTON_ACTIONS.ASSIGNED_TO_ADDON) &&
+			!savedMatrixPins.includes(pin);
+		return { value: pin, isDisabled: taken || otherList.includes(pin) };
+	});
+
+// Typed pins: numbers split by commas or spaces ("16, 17 18").
+const parseTypedPins = (text: string) =>
+	text
+		.split(/[\s,]+/)
+		.filter((part) => /^\d+$/.test(part))
+		.map((part) => parseInt(part, 10));
+
+type PinListSelectProps = {
+	inputId: string;
+	prefix: string;
+	pins: number[];
+	pinOptions: PinOption[];
+	placeholder: string;
+	onChange: (pins: number[]) => void;
+};
+
+// An ordered list of GPIOs, picked from the dropdown or typed, like the
+// button selects on the pin mapping page. Selection order is scan order.
+const PinListSelect = ({
+	inputId,
+	prefix,
+	pins,
+	pinOptions,
+	placeholder,
+	onChange,
+}: PinListSelectProps) => {
+	const [input, setInput] = useState('');
+	const { t } = useTranslation();
+
+	const addTyped = (typed: number[]) => {
+		const usable = typed.filter(
+			(pin) =>
+				pinOptions[pin] && !pinOptions[pin].isDisabled && !pins.includes(pin),
+		);
+		const added = usable.filter((pin, i) => usable.indexOf(pin) === i);
+		if (added.length) onChange([...pins, ...added]);
+	};
+
+	return (
+		<CustomSelect<PinOption, true>
+			inputId={inputId}
+			isMulti
+			isClearable
+			closeMenuOnSelect={false}
+			placeholder={placeholder}
+			options={pinOptions}
+			value={pins.map(
+				(pin) => pinOptions[pin] ?? { value: pin, isDisabled: false },
+			)}
+			getOptionValue={(option) => String(option.value)}
+			getOptionLabel={(option) =>
+				t('KeyMatrix:gpio-option', { pin: option.value })
+			}
+			formatOptionLabel={(option, { context }) =>
+				context === 'value'
+					? `${prefix}${pins.indexOf(option.value) + 1}: GP${option.value}`
+					: option.isDisabled && !pins.includes(option.value)
+						? t('KeyMatrix:gpio-option-used', { pin: option.value })
+						: t('KeyMatrix:gpio-option', { pin: option.value })
+			}
+			// typing "16" finds GPIO 16 (not 1 or 6)
+			filterOption={(option, text) =>
+				!text.trim() || String(option.value).startsWith(text.trim())
+			}
+			inputValue={input}
+			// a space separates typed pins; don't let it pick the highlighted option
+			onKeyDown={(event) => {
+				if (event.key === ' ') event.preventDefault();
+				if (event.key === ' ' && input) {
+					addTyped(parseTypedPins(input));
+					setInput('');
+				}
+			}}
+			onInputChange={(text, { action }) => {
+				if (action !== 'input-change') {
+					if (action === 'input-blur') {
+						addTyped(parseTypedPins(input));
+						setInput('');
+					}
+					return;
+				}
+				// a comma or space finishes each typed pin
+				const parts = text.split(/[\s,]+/);
+				const last = parts.pop() ?? '';
+				if (parts.length) addTyped(parseTypedPins(parts.join(',')));
+				setInput(last);
+			}}
+			onChange={(selected: MultiValue<PinOption>) =>
+				onChange(selected.map((option) => option.value))
+			}
+		/>
+	);
 };
 
 // Same order the firmware uses: the row/column GPIOs' own pin bits first,
@@ -99,8 +212,8 @@ const KeyMatrix = () => {
 	const { t } = useTranslation();
 	const { buttonLabels, updateUsedPins } = useContext(AppContext);
 	const [options, setOptions] = useState<KeyMatrixOptions | null>(null);
-	const [rowText, setRowText] = useState('');
-	const [colText, setColText] = useState('');
+	const [rowPins, setRowPins] = useState<number[]>([]);
+	const [colPins, setColPins] = useState<number[]>([]);
 	const [message, setMessage] = useState('');
 	const [profileIndex, setProfileIndex] = useState(0);
 	const { profiles: pinProfiles, fetchProfiles } = useProfilesStore();
@@ -124,20 +237,30 @@ const KeyMatrix = () => {
 			);
 			profiles[0].custom = true;
 			setOptions({ ...data, profiles });
-			setRowText(data.rowPins.join(', '));
-			setColText(data.colPins.join(', '));
+			setRowPins(data.rowPins);
+			setColPins(data.colPins);
 		});
 	}, []);
 
-	const rowPins = parsePins(rowText);
-	const colPins = parsePins(colText);
 	const firstVirtualPin = options?.firstVirtualPin ?? 0;
 	const switchPins = useMemo(
 		() =>
-			rowPins && colPins && firstVirtualPin > 0
+			firstVirtualPin > 0
 				? getSwitchPins(rowPins, colPins, firstVirtualPin)
 				: [],
-		[rowText, colText, firstVirtualPin],
+		[rowPins, colPins, firstVirtualPin],
+	);
+	const savedMatrixPins = useMemo(
+		() => (options ? [...options.rowPins, ...options.colPins] : []),
+		[options?.rowPins, options?.colPins],
+	);
+	const rowOptions = useMemo(
+		() => getPinOptions(pinProfiles[0], savedMatrixPins, colPins),
+		[pinProfiles, savedMatrixPins, colPins],
+	);
+	const colOptions = useMemo(
+		() => getPinOptions(pinProfiles[0], savedMatrixPins, rowPins),
+		[pinProfiles, savedMatrixPins, rowPins],
 	);
 
 	if (!options) return null;
@@ -172,10 +295,6 @@ const KeyMatrix = () => {
 	};
 
 	const save = async () => {
-		if (!rowPins || !colPins) {
-			setMessage(t('KeyMatrix:invalid-pins'));
-			return;
-		}
 		try {
 			const response = await WebApi.setKeyMatrixOptions({
 				...options,
@@ -195,8 +314,8 @@ const KeyMatrix = () => {
 		}
 	};
 
-	const rows = rowPins?.length ?? 0;
-	const cols = colPins?.length ?? 0;
+	const rows = rowPins.length;
+	const cols = colPins.length;
 
 	return (
 		<Section title={t('KeyMatrix:header-text')}>
@@ -204,26 +323,32 @@ const KeyMatrix = () => {
 				<div className="alert alert-info" role="alert">
 					{t('KeyMatrix:sub-header-text')}
 				</div>
-				<p>{t('KeyMatrix:pin-note', { firstVirtual: firstVirtualPin })}</p>
+				<p>{t('KeyMatrix:pin-note')}</p>
 				<Row className="mb-3">
 					<Form.Group as={Col} sm={4}>
-						<Form.Label>{t('KeyMatrix:row-pins-label')}</Form.Label>
-						<Form.Control
-							size="sm"
-							value={rowText}
+						<Form.Label htmlFor="KeyMatrixRowPins">
+							{t('KeyMatrix:row-pins-label')}
+						</Form.Label>
+						<PinListSelect
+							inputId="KeyMatrixRowPins"
+							prefix="R"
+							pins={rowPins}
+							pinOptions={rowOptions}
 							placeholder={t('KeyMatrix:pins-placeholder')}
-							isInvalid={!rowPins}
-							onChange={(e) => setRowText(e.target.value)}
+							onChange={setRowPins}
 						/>
 					</Form.Group>
 					<Form.Group as={Col} sm={4}>
-						<Form.Label>{t('KeyMatrix:col-pins-label')}</Form.Label>
-						<Form.Control
-							size="sm"
-							value={colText}
+						<Form.Label htmlFor="KeyMatrixColPins">
+							{t('KeyMatrix:col-pins-label')}
+						</Form.Label>
+						<PinListSelect
+							inputId="KeyMatrixColPins"
+							prefix="C"
+							pins={colPins}
+							pinOptions={colOptions}
 							placeholder={t('KeyMatrix:pins-placeholder')}
-							isInvalid={!colPins}
-							onChange={(e) => setColText(e.target.value)}
+							onChange={setColPins}
 						/>
 					</Form.Group>
 					<Form.Group as={Col} sm={2}>
@@ -262,6 +387,7 @@ const KeyMatrix = () => {
 						/>
 					</Form.Group>
 				</Row>
+				<p className="text-secondary small">{t('KeyMatrix:pin-order-note')}</p>
 				<p className="text-secondary small">{t('KeyMatrix:timing-note')}</p>
 				<p>
 					{switchPins.length < rows * cols
@@ -320,7 +446,7 @@ const KeyMatrix = () => {
 						gridTemplateColumns: 'repeat(auto-fill, minmax(14rem, 1fr))',
 					}}
 				>
-					{switchPins.map((pin, index) => {
+					{switchPins.map((_, index) => {
 						const mapping = shownMappings[index] ?? UNMAPPED;
 						return (
 							<div
@@ -328,13 +454,13 @@ const KeyMatrix = () => {
 								className="d-flex align-items-center gap-2"
 							>
 								<div className="flex-shrink-0 small" style={{ width: '5rem' }}>
-									{t('KeyMatrix:switch-label', {
-										row: Math.floor(index / cols) + 1,
-										col: (index % cols) + 1,
-									})}
+									{matrixSwitchName({ index })}
 									<br />
 									<span className="text-secondary">
-										{t('KeyMatrix:pin-label', { pin })}
+										{t('KeyMatrix:switch-position', {
+											row: Math.floor(index / cols) + 1,
+											col: (index % cols) + 1,
+										})}
 									</span>
 								</div>
 								<div className="flex-grow-1">
