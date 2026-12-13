@@ -61,7 +61,7 @@ private:
 			uint32_t profileNumber = 0;
 		};
 
-		BootAction getGpioMappedBootAction();
+		BootAction getGpioMappedBootAction(bool& matched);
 		BootAction getButtonMappedBootAction();
 
     void getReinitGamepad(Gamepad * gamepad);

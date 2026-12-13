@@ -128,15 +128,16 @@ uint16_t HETriggerAddon::emaSmoothing(uint16_t value, uint16_t previous) {
 }
 
 void HETriggerAddon::preprocess() {
-    scan(true);
+    scan(true, true);
 }
 
-// Web config skips core0 add-ons, so only track sensor state for LEDs and the display
+// Web config skips core0 add-ons: track sensor state for LEDs and the display, and
+// apply button presses only, so the web config reboot hotkeys see Hall-effect buttons
 void HETriggerAddon::configModeProcess() {
-    scan(false);
+    scan(true, false);
 }
 
-void HETriggerAddon::scan(bool applyActions) {
+void HETriggerAddon::scan(bool applyButtons, bool applyOtherActions) {
     Gamepad * gamepad = Storage::getInstance().GetGamepad();
     HETriggerOptions & options = Storage::getInstance().getAddonOptions().heTriggerOptions;
     // Other ADC users can change the selected input between scans.
@@ -185,7 +186,9 @@ void HETriggerAddon::scan(bool applyActions) {
 
         if (triggerState[he].active) {
             gamepad->state.heTriggers |= (1u << he);
-            if (!applyActions)
+            if (!applyButtons)
+                continue;
+            if (!applyOtherActions && !isButtonAction(options.triggers[he].action))
                 continue;
             switch (options.triggers[he].action) {
                 case GpioAction::BUTTON_PRESS_UP: gamepad->pressDpad(GAMEPAD_MASK_UP); break;
@@ -244,4 +247,10 @@ void HETriggerAddon::scan(bool applyActions) {
             }
         }
     }
+}
+
+// Plain d-pad and button presses (no analog sticks, menu events or FN)
+bool HETriggerAddon::isButtonAction(GpioAction action) {
+    return (action >= GpioAction::BUTTON_PRESS_UP && action <= GpioAction::BUTTON_PRESS_R3) ||
+           (action >= GpioAction::BUTTON_PRESS_A3 && action <= GpioAction::BUTTON_PRESS_E12);
 }
