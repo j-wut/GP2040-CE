@@ -11,7 +11,7 @@
  * Input pins of I2C GPIO expander boards (PCF8575).
  *
  * Expanders are numbered from 1 in I2C address order (the lowest address found
- * is expander 1), and their pins are named <expander>-<pin>: 1-0 to 1-15, 2-0...
+ * is expander 1), and their pins are named E<expander>-<pin>: E1-0 to E1-15, E2-0...
  * An expander pin's index is (expander - 1) * 16 + pin.
  *
  * Like keyboard matrix switches, every expander input shows up to the rest of

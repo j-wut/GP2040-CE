@@ -134,7 +134,7 @@ const ExpansionPinsForm = ({
 								<div className="d-flex flex-shrink-0" style={{ width: '3rem' }}>
 									<label
 										htmlFor={`${board}-${pin}`}
-									>{`${board + 1}-${index}`}</label>
+									>{`E${board + 1}-${index}`}</label>
 								</div>
 								<div className="w-20">
 									<CustomSelect

@@ -88,12 +88,32 @@ const ProfileLabel = memo(function ProfileLabel({
 	);
 });
 
+// GPIOs the keyboard matrix uses as row/column wires. They aren't inputs, so
+// the pin mapping page doesn't show them. One request per page load.
+let matrixWirePinsRequest: Promise<number[]> | null = null;
+const useMatrixWirePins = () => {
+	const [wirePins, setWirePins] = useState<number[]>([]);
+	useEffect(() => {
+		let active = true;
+		if (!matrixWirePinsRequest)
+			matrixWirePinsRequest = WebApi.getKeyMatrixOptions().then((data) =>
+				data?.enabled ? [...(data.rowPins ?? []), ...(data.colPins ?? [])] : [],
+			);
+		matrixWirePinsRequest.then((pins) => active && setWirePins(pins));
+		return () => {
+			active = false;
+		};
+	}, []);
+	return wirePins;
+};
+
 const PinSelectList = memo(function PinSelectList({
 	profileIndex,
 }: {
 	profileIndex: number;
 }) {
 	const setProfilePin = useProfilesStore((state) => state.setProfilePin);
+	const matrixWirePins = useMatrixWirePins();
 	const { activateLedsOnId, turnOffLedTestModes } = useLedsPreview();
 	const togglePinInverted = useProfilesStore(
 		(state) => state.togglePinInverted,
@@ -132,12 +152,21 @@ const PinSelectList = memo(function PinSelectList({
 		[buttonNames],
 	);
 
+	// pin keys are pin00, pin01...; matrix row/column wires are left out
+	const shownPins = Object.entries(pins)
+		.map(([pin, pinData]) => ({ pin, pinData, index: Number(pin.slice(3)) }))
+		.filter(({ index }) => !matrixWirePins.includes(index));
+
 	return (
 		<div
 			className="pin-grid gap-3 mt-2"
-			style={{ '--pin-count': Object.entries(pins).length > 32 ? 12 : 15 }}
+			style={{
+				'--pin-count': Math.ceil(
+					shownPins.length / (Object.entries(pins).length > 32 ? 4 : 2),
+				),
+			}}
 		>
-			{Object.entries(pins).map(([pin, pinData], index) => (
+			{shownPins.map(({ pin, pinData, index }) => (
 				<div key={`select-${index}`} className="d-flex align-items-center">
 					<div
 						className="d-flex flex-shrink-0 align-items-center gap-1"
@@ -173,7 +202,7 @@ const PinSelectList = memo(function PinSelectList({
 	);
 });
 
-// GPIO expander pins (named <expander>-<pin>), mapped per profile like GPIO pins.
+// GPIO expander pins (named E<expander>-<pin>), mapped per profile like GPIO pins.
 // Only shown when the expander add-on is on.
 const ExpanderPinSelectList = memo(function ExpanderPinSelectList({
 	profileIndex,

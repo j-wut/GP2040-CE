@@ -2,14 +2,14 @@ import { BUTTON_ACTIONS } from './Pins';
 import type { MaskPayload } from '../Store/useProfilesStore';
 
 // I2C GPIO expander boards (PCF8575). Expanders are numbered from 1 in I2C
-// address order and their pins are named <expander>-<pin>: 1-0 to 1-15, 2-0...
+// address order and their pins are named E<expander>-<pin>: E1-0 to E1-15, E2-0...
 // An expander pin's index is (expander - 1) * 16 + pin.
 export const EXPANDER_PINS_PER_BOARD = 16;
 export const EXPANDER_MAX_BOARDS = 2;
 export const EXPANDER_MAX_PINS = EXPANDER_PINS_PER_BOARD * EXPANDER_MAX_BOARDS;
 
 export const expanderPinName = (index: number) =>
-	`${Math.floor(index / EXPANDER_PINS_PER_BOARD) + 1}-${index % EXPANDER_PINS_PER_BOARD}`;
+	`E${Math.floor(index / EXPANDER_PINS_PER_BOARD) + 1}-${index % EXPANDER_PINS_PER_BOARD}`;
 
 export const UNMAPPED_EXPANDER_PIN: MaskPayload = {
 	action: BUTTON_ACTIONS.NONE,
