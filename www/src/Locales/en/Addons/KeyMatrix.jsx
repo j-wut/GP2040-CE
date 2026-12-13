@@ -6,7 +6,11 @@ export default {
 		'Matrix switches act like extra input pins. The switches use the bits of the row and column pins first, then pins {{firstVirtual}} to 63. Each profile can map the switches its own way. Save and reboot after changing rows or columns.',
 	'row-pins-label': 'Row pins',
 	'col-pins-label': 'Column pins',
-	'pins-placeholder': 'e.g. 16, 17, 18',
+	'pins-placeholder': 'Pick or type GPIOs, e.g. 16, 17, 18',
+	'pin-order-note':
+		'Rows and columns are scanned in the order you add them (R1, R2, … and C1, C2, …), which sets which switch is which. To move a pin, remove it and add it again. Pins left out stay normal buttons on the Pin Mapping page.',
+	'gpio-option': 'GPIO {{pin}}',
+	'gpio-option-used': 'GPIO {{pin}} (in use)',
 	'settle-label': 'Settle time (µs)',
 	'row-delay-label': 'Row delay (µs)',
 	'timing-note':
@@ -22,5 +26,4 @@ export default {
 	'profile-custom-label':
 		"Own switch mappings for this profile (off: uses {{base}}'s)",
 	'save-label': 'Save matrix',
-	'invalid-pins': 'Use a comma-separated list of GPIO numbers.',
 };
