@@ -63,10 +63,10 @@ void GPLever::draw() {
         }
     } else if (dpadInput) {
         // whatever the switchable dpad input is
-        bool upState    = getGamepad()->state.dpadOriginal & GAMEPAD_MASK_UP;
-        bool leftState  = getGamepad()->state.dpadOriginal & GAMEPAD_MASK_LEFT;
-        bool downState  = getGamepad()->state.dpadOriginal & GAMEPAD_MASK_DOWN;
-        bool rightState = getGamepad()->state.dpadOriginal & GAMEPAD_MASK_RIGHT;
+        bool upState    = getProcessedGamepad()->state.dpadOriginal & GAMEPAD_MASK_UP;
+        bool leftState  = getProcessedGamepad()->state.dpadOriginal & GAMEPAD_MASK_LEFT;
+        bool downState  = getProcessedGamepad()->state.dpadOriginal & GAMEPAD_MASK_DOWN;
+        bool rightState = getProcessedGamepad()->state.dpadOriginal & GAMEPAD_MASK_RIGHT;
         if (upState != downState) {
             leverY -= upState ? (!invertY ? leverRadius : -leverRadius) : (!invertY ? -leverRadius : leverRadius);
         }
