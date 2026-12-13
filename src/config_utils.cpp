@@ -2464,6 +2464,88 @@ static const uint32_t FOOTER_MAGIC = 0xd2f1e365;
 
 static_assert(std::size(GpioMappings{}.pins) >= NUM_BANK0_GPIOS, "GpioMappings.pins max_count is smaller than NUM_BANK0_GPIOS for this platform");
 
+// Protobuf wire format helpers for stripLegacyAnalogFields()
+static bool readWireVarint(const uint8_t*& p, const uint8_t* end, uint64_t& value)
+{
+    value = 0;
+    for (int shift = 0; shift < 64 && p < end; shift += 7)
+    {
+        const uint8_t byte = *p++;
+        value |= (uint64_t)(byte & 0x7F) << shift;
+        if (!(byte & 0x80)) return true;
+    }
+    return false;
+}
+
+static size_t writeWireVarint(uint64_t value, uint8_t* out)
+{
+    size_t size = 0;
+    do
+    {
+        uint8_t byte = value & 0x7F;
+        value >>= 7;
+        if (value) byte |= 0x80;
+        if (out) out[size] = byte;
+        size++;
+    } while (value);
+    return size;
+}
+
+/**
+ * Copy encoded Config data, leaving out AnalogOptions fields 28 to 50. Older firmware with
+ * analog mux options stored those there (select pins and channels default to -1, which can't
+ * decode into today's unsigned joystick min/max fields 28 to 35). Returns the size written;
+ * with out == nullptr only the size is computed. Malformed data is copied as far as it parses.
+ */
+static size_t stripLegacyAnalogFields(const uint8_t* p, const uint8_t* end, int depth, uint8_t* out)
+{
+    // Config.addonOptions = 9, AddonOptions.analogOptions = 3
+    static const uint32_t pathFields[] = { 9, 3 };
+    size_t size = 0;
+    while (p < end)
+    {
+        const uint8_t* fieldStart = p;
+        uint64_t key;
+        if (!readWireVarint(p, end, key)) break;
+        const uint32_t fieldNumber = key >> 3;
+        const uint32_t wireType = key & 7;
+        const uint8_t* valueStart = p;
+        uint64_t value = 0;
+        switch (wireType)
+        {
+            case 0: if (!readWireVarint(p, end, value)) return size; break;
+            case 1: p += 8; break;
+            case 2:
+                if (!readWireVarint(p, end, value) || value > (uint64_t)(end - p)) return size;
+                p += value;
+                break;
+            case 5: p += 4; break;
+            default: return size;
+        }
+        if (p > end) break;
+
+        if (depth == 2 && fieldNumber >= 28 && fieldNumber <= 50)
+            continue;
+
+        if (depth < 2 && wireType == 2 && fieldNumber == pathFields[depth])
+        {
+            const uint8_t* subStart = p - value;
+            const size_t keySize = valueStart - fieldStart;
+            const size_t subSize = stripLegacyAnalogFields(subStart, p, depth + 1, nullptr);
+            if (out) memcpy(out + size, fieldStart, keySize);
+            size += keySize;
+            size += writeWireVarint(subSize, out ? out + size : nullptr);
+            if (out) stripLegacyAnalogFields(subStart, p, depth + 1, out + size);
+            size += subSize;
+            continue;
+        }
+
+        if (out) memcpy(out + size, fieldStart, p - fieldStart);
+        size += p - fieldStart;
+    }
+    return size;
+}
+
 static bool loadConfigInner(Config& config)
 {
     config = Config Config_init_zero;
@@ -2494,7 +2576,22 @@ static bool loadConfigInner(Config& config)
 
     // We are now sufficiently confident that the data is valid so we run the deserialization
     pb_istream_t inputStream = pb_istream_from_buffer(dataPtr, footer.dataSize);
-    return pb_decode(&inputStream, Config_fields, &config);
+    if (pb_decode(&inputStream, Config_fields, &config))
+    {
+        return true;
+    }
+
+    // Settings saved by firmware with the older analog mux options use AnalogOptions
+    // fields that now hold the joystick min/max calibration, and their -1 defaults
+    // don't fit there. Drop those fields so everything else still loads.
+    const size_t strippedSize = stripLegacyAnalogFields(dataPtr, dataPtr + footer.dataSize, 0, nullptr);
+    uint8_t* stripped = new uint8_t[strippedSize > 0 ? strippedSize : 1];
+    stripLegacyAnalogFields(dataPtr, dataPtr + footer.dataSize, 0, stripped);
+    config = Config Config_init_default;
+    pb_istream_t strippedStream = pb_istream_from_buffer(stripped, strippedSize);
+    const bool decoded = pb_decode(&strippedStream, Config_fields, &config);
+    delete[] stripped;
+    return decoded;
 }
 
 void ConfigUtils::load(Config& config)
