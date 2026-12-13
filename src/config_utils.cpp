@@ -2464,7 +2464,7 @@ static const uint32_t FOOTER_MAGIC = 0xd2f1e365;
 
 static_assert(std::size(GpioMappings{}.pins) >= NUM_BANK0_GPIOS, "GpioMappings.pins max_count is smaller than NUM_BANK0_GPIOS for this platform");
 
-// Protobuf wire format helpers for stripLegacyAnalogFields()
+// Protobuf wire format helpers for dropUndecodableFields()
 static bool readWireVarint(const uint8_t*& p, const uint8_t* end, uint64_t& value)
 {
     value = 0;
@@ -2492,58 +2492,150 @@ static size_t writeWireVarint(uint64_t value, uint8_t* out)
 }
 
 /**
- * Copy encoded Config data, leaving out AnalogOptions fields 28 to 50. Older firmware with
- * analog mux options stored those there (select pins and channels default to -1, which can't
- * decode into today's unsigned joystick min/max fields 28 to 35). Returns the size written;
- * with out == nullptr only the size is computed. Malformed data is copied as far as it parses.
+ * Copy encoded message data, leaving out each field that can't be decoded into the
+ * current message layout, such as a field number that firmware with a different config
+ * layout used for a value that doesn't fit today's type (a negative number in an
+ * unsigned field, a string that is now shorter, more repeated entries than fit).
+ * Submessages that fail are filtered field by field, so only the failing settings are
+ * dropped; they are reset to their defaults later like any setting that isn't saved.
+ *
+ * Each field is checked by decoding it alone into scratch, which must be large enough
+ * for any message in the tree. Returns the size written; with out == nullptr only the
+ * size is computed. Data past a malformed field is dropped.
  */
-static size_t stripLegacyAnalogFields(const uint8_t* p, const uint8_t* end, int depth, uint8_t* out)
+static size_t dropUndecodableFields(const pb_msgdesc_t* desc, const uint8_t* p, const uint8_t* end,
+                                    uint8_t* out, void* scratch)
 {
-    // Config.addonOptions = 9, AddonOptions.analogOptions = 3
-    static const uint32_t pathFields[] = { 9, 3 };
+    // repeated entries seen so far, by field index
+    pb_size_t repeatedCounts[256] = {};
     size_t size = 0;
     while (p < end)
     {
         const uint8_t* fieldStart = p;
         uint64_t key;
         if (!readWireVarint(p, end, key)) break;
-        const uint32_t fieldNumber = key >> 3;
         const uint32_t wireType = key & 7;
         const uint8_t* valueStart = p;
-        uint64_t value = 0;
+        uint64_t length = 0;
         switch (wireType)
         {
-            case 0: if (!readWireVarint(p, end, value)) return size; break;
-            case 1: p += 8; break;
-            case 2:
-                if (!readWireVarint(p, end, value) || value > (uint64_t)(end - p)) return size;
-                p += value;
+            case PB_WT_VARINT: if (!readWireVarint(p, end, length)) return size; break;
+            case PB_WT_64BIT: p += 8; break;
+            case PB_WT_STRING:
+                if (!readWireVarint(p, end, length) || length > (uint64_t)(end - p)) return size;
+                p += length;
                 break;
-            case 5: p += 4; break;
+            case PB_WT_32BIT: p += 4; break;
             default: return size;
         }
         if (p > end) break;
+        const size_t fieldSize = p - fieldStart;
 
-        if (depth == 2 && fieldNumber >= 28 && fieldNumber <= 50)
+        pb_field_iter_t field;
+        const bool known = pb_field_iter_begin(&field, desc, scratch) &&
+                           pb_field_iter_find(&field, (uint32_t)(key >> 3));
+
+        // nanopb rejects repeated entries past the array size only across fields
+        if (known && PB_HTYPE(field.type) == PB_HTYPE_REPEATED &&
+            !(wireType == PB_WT_STRING && PB_LTYPE(field.type) <= PB_LTYPE_LAST_PACKABLE) &&
+            field.index < 256 && repeatedCounts[field.index]++ >= field.array_size)
             continue;
 
-        if (depth < 2 && wireType == 2 && fieldNumber == pathFields[depth])
+        pb_istream_t trial = pb_istream_from_buffer(fieldStart, fieldSize);
+        if (!known || pb_decode(&trial, desc, scratch))
         {
-            const uint8_t* subStart = p - value;
-            const size_t keySize = valueStart - fieldStart;
-            const size_t subSize = stripLegacyAnalogFields(subStart, p, depth + 1, nullptr);
-            if (out) memcpy(out + size, fieldStart, keySize);
-            size += keySize;
-            size += writeWireVarint(subSize, out ? out + size : nullptr);
-            if (out) stripLegacyAnalogFields(subStart, p, depth + 1, out + size);
-            size += subSize;
+            if (out) memcpy(out + size, fieldStart, fieldSize);
+            size += fieldSize;
             continue;
         }
 
-        if (out) memcpy(out + size, fieldStart, p - fieldStart);
-        size += p - fieldStart;
+        // keep what still fits of a submessage that doesn't decode as a whole
+        if (wireType == PB_WT_STRING && PB_LTYPE_IS_SUBMSG(field.type) && field.submsg_desc)
+        {
+            const uint8_t* subStart = p - length;
+            const size_t keySize = valueStart - fieldStart;
+            const size_t subSize = dropUndecodableFields(field.submsg_desc, subStart, p, nullptr, scratch);
+            if (out) memcpy(out + size, fieldStart, keySize);
+            size += keySize;
+            size += writeWireVarint(subSize, out ? out + size : nullptr);
+            if (out) dropUndecodableFields(field.submsg_desc, subStart, p, out + size, scratch);
+            size += subSize;
+        }
     }
     return size;
+}
+
+// Finds the encoded field at the end of a path of field numbers (submessages) in
+// encoded message data. Returns false if it isn't there.
+static bool findEncodedSubmessage(const uint8_t*& p, const uint8_t*& end, const uint32_t* path, size_t depth)
+{
+    for (size_t level = 0; level < depth; level++)
+    {
+        bool found = false;
+        while (p < end && !found)
+        {
+            uint64_t key, length = 0;
+            if (!readWireVarint(p, end, key)) return false;
+            switch (key & 7)
+            {
+                case PB_WT_VARINT: if (!readWireVarint(p, end, length)) return false; break;
+                case PB_WT_64BIT: p += 8; break;
+                case PB_WT_32BIT: p += 4; break;
+                case PB_WT_STRING:
+                    if (!readWireVarint(p, end, length) || length > (uint64_t)(end - p)) return false;
+                    if ((key >> 3) == path[level])
+                    {
+                        end = p + length;
+                        found = true;
+                    }
+                    else
+                    {
+                        p += length;
+                    }
+                    break;
+                default: return false;
+            }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
+// Older firmware with analog mux options stored them in AnalogOptions fields 28 to 50.
+// Fields 28 to 35 now hold the joystick min/max calibration, and values from the old
+// layout that happen to fit there (a mux channel count of 8, a flag of 0 or 1) would
+// load as calibration. Data in that layout has fields past today's last AnalogOptions
+// field; when it does, fields 28 to 35 are the old meanings, so reset the calibration.
+static void resetLegacyAnalogCalibration(const uint8_t* p, const uint8_t* end, Config& config)
+{
+    static const uint32_t analogPath[] = { Config_addonOptions_tag, AddonOptions_analogOptions_tag };
+    if (!findEncodedSubmessage(p, end, analogPath, 2)) return;
+
+    bool legacyLayout = false;
+    while (p < end && !legacyLayout)
+    {
+        uint64_t key, length = 0;
+        if (!readWireVarint(p, end, key)) return;
+        legacyLayout = (key >> 3) > AnalogOptions_joystick_max_y2_tag;
+        switch (key & 7)
+        {
+            case PB_WT_VARINT: if (!readWireVarint(p, end, length)) return; break;
+            case PB_WT_64BIT: p += 8; break;
+            case PB_WT_32BIT: p += 4; break;
+            case PB_WT_STRING:
+                if (!readWireVarint(p, end, length) || length > (uint64_t)(end - p)) return;
+                p += length;
+                break;
+            default: return;
+        }
+    }
+    if (!legacyLayout) return;
+
+    AnalogOptions& analog = config.addonOptions.analogOptions;
+    analog.has_joystick_min_x = analog.has_joystick_max_x = false;
+    analog.has_joystick_min_y = analog.has_joystick_max_y = false;
+    analog.has_joystick_min_x2 = analog.has_joystick_max_x2 = false;
+    analog.has_joystick_min_y2 = analog.has_joystick_max_y2 = false;
 }
 
 static bool loadConfigInner(Config& config)
@@ -2581,16 +2673,20 @@ static bool loadConfigInner(Config& config)
         return true;
     }
 
-    // Settings saved by firmware with the older analog mux options use AnalogOptions
-    // fields that now hold the joystick min/max calibration, and their -1 defaults
-    // don't fit there. Drop those fields so everything else still loads.
-    const size_t strippedSize = stripLegacyAnalogFields(dataPtr, dataPtr + footer.dataSize, 0, nullptr);
-    uint8_t* stripped = new uint8_t[strippedSize > 0 ? strippedSize : 1];
-    stripLegacyAnalogFields(dataPtr, dataPtr + footer.dataSize, 0, stripped);
-    config = Config Config_init_default;
-    pb_istream_t strippedStream = pb_istream_from_buffer(stripped, strippedSize);
-    const bool decoded = pb_decode(&strippedStream, Config_fields, &config);
-    delete[] stripped;
+    // The saved data has settings that don't fit the current config layout (it was saved
+    // by firmware that used some field numbers differently). Leave out only those settings
+    // and load the rest; config doubles as scratch space while each setting is checked.
+    const uint8_t* dataEnd = dataPtr + footer.dataSize;
+    const size_t filteredSize = dropUndecodableFields(Config_fields, dataPtr, dataEnd, nullptr, &config);
+    uint8_t* filtered = new uint8_t[filteredSize > 0 ? filteredSize : 1];
+    dropUndecodableFields(Config_fields, dataPtr, dataEnd, filtered, &config);
+    pb_istream_t filteredStream = pb_istream_from_buffer(filtered, filteredSize);
+    const bool decoded = pb_decode(&filteredStream, Config_fields, &config);
+    delete[] filtered;
+    if (decoded)
+    {
+        resetLegacyAnalogCalibration(dataPtr, dataEnd, config);
+    }
     return decoded;
 }
 
