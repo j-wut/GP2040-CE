@@ -49,6 +49,7 @@ import InfoCircle from '../Icons/InfoCircle';
 import WebApi from '../Services/WebApi';
 import useLedsPreview from '../Hooks/useLedsPreview';
 import { EXPANDER_PINS_PER_BOARD, expanderPinName } from '../Data/ExpanderPins';
+import { useKeyMatrixLineLabels } from '../Data/KeyMatrixSwitches';
 
 const ProfileLabel = memo(function ProfileLabel({
 	profileIndex,
@@ -94,6 +95,8 @@ const PinSelectList = memo(function PinSelectList({
 	profileIndex: number;
 }) {
 	const setProfilePin = useProfilesStore((state) => state.setProfilePin);
+	// matrix row/column GPIOs are wires, named by their matrix line
+	const matrixLineLabels = useKeyMatrixLineLabels();
 	const { activateLedsOnId, turnOffLedTestModes } = useLedsPreview();
 	const togglePinInverted = useProfilesStore(
 		(state) => state.togglePinInverted,
@@ -154,7 +157,9 @@ const PinSelectList = memo(function PinSelectList({
 								onChange={() => togglePinInverted(profileIndex, index)}
 							/>
 						)}
-						<label>GP{index}</label>
+						<label title={matrixLineLabels[index] ? `GP${index}` : undefined}>
+							{matrixLineLabels[index] ?? `GP${index}`}
+						</label>
 					</div>
 					<CustomSelect
 						isClearable
