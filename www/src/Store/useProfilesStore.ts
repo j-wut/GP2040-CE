@@ -2,6 +2,12 @@ import { create } from 'zustand';
 import omit from 'lodash/omit';
 import WebApi from '../Services/WebApi';
 import { PinActionValues } from '../Data/Pins';
+import {
+	ExpanderInfo,
+	PackedExpanderProfile,
+	packExpanderPins,
+	unpackExpanderPins,
+} from '../Data/ExpanderPins';
 
 // Max number of profiles that can be created, including the base profile
 export const MAX_PROFILES = 6;
@@ -50,6 +56,8 @@ export type PinsType = {
 	enabled: boolean;
 	pinInversionEnabled: boolean;
 	invertedPins: number[];
+	// GPIO expander pin mappings, by expander pin index
+	expanderPins: MaskPayload[];
 };
 
 export const getProfilePins = (profile: PinsType) =>
@@ -58,11 +66,14 @@ export const getProfilePins = (profile: PinsType) =>
 		'enabled',
 		'pinInversionEnabled',
 		'invertedPins',
+		'expanderPins',
 	]);
 
 type State = {
 	profiles: PinsType[];
 	loadingProfiles: boolean;
+	// the GPIO expanders the running firmware found (null if not loaded)
+	expander: ExpanderInfo | null;
 };
 
 export type SetProfilePinType = (
@@ -78,6 +89,11 @@ type Actions = {
 	saveProfiles: () => Promise<object>;
 	setProfileLabel: (profileIndex: number, profileLabel: string) => void;
 	setProfilePin: SetProfilePinType;
+	setExpanderPin: (
+		profileIndex: number,
+		expanderPin: number,
+		mapping: MaskPayload,
+	) => void;
 	setPinInversionEnabled: (profileIndex: number, enabled: boolean) => void;
 	togglePinInverted: (profileIndex: number, pin: number) => void;
 	toggleProfileEnabled: (profileIndex: number) => void;
@@ -88,6 +104,7 @@ const INITIAL_STATE: State = {
 		// Profiles will be populated dynamically
 	],
 	loadingProfiles: false,
+	expander: null,
 };
 
 const useProfilesStore = create<State & Actions>()((set, get) => ({
@@ -112,10 +129,31 @@ const useProfilesStore = create<State & Actions>()((set, get) => ({
 		// TODO, unify baseProfile with other profiles when done in web api
 		const baseProfile = await WebApi.getPinMappings();
 		const profiles = await WebApi.getProfileOptions();
+		const expanderData = await WebApi.getExpanderInputs();
+
+		// expander pin mappings: profiles without their own use profile 1's
+		const packed: PackedExpanderProfile[] = expanderData?.profiles ?? [];
+		const baseExpanderPins = unpackExpanderPins(
+			packed[0] ?? { custom: true, actions: [], buttonMasks: [] },
+		);
+		const withExpanderPins = (profile: PinsType, index: number) => ({
+			...profile,
+			expanderPins: packed[index]?.custom
+				? unpackExpanderPins(packed[index])
+				: baseExpanderPins.map((pin) => ({ ...pin })),
+		});
 
 		set((state) => ({
 			...state,
-			profiles: [baseProfile, ...profiles],
+			profiles: [baseProfile, ...profiles].map(withExpanderPins),
+			expander: expanderData
+				? {
+						enabled: Boolean(expanderData.enabled),
+						addresses: expanderData.addresses ?? [],
+						inputPins: expanderData.inputPins ?? [],
+						outputPins: expanderData.outputPins ?? [],
+					}
+				: null,
 			loadingProfiles: false,
 		}));
 	},
@@ -149,6 +187,14 @@ const useProfilesStore = create<State & Actions>()((set, get) => ({
 			};
 			return { profiles };
 		}),
+	setExpanderPin: (profileIndex, expanderPin, mapping) =>
+		set((state) => {
+			const profiles = [...state.profiles];
+			const expanderPins = [...profiles[profileIndex].expanderPins];
+			expanderPins[expanderPin] = { ...mapping };
+			profiles[profileIndex] = { ...profiles[profileIndex], expanderPins };
+			return { profiles };
+		}),
 	setProfileLabel: (profileIndex, profileLabel) =>
 		set((state) => {
 			const profiles = [...state.profiles];
@@ -157,8 +203,19 @@ const useProfilesStore = create<State & Actions>()((set, get) => ({
 		}),
 	saveProfiles: async () => {
 		const [baseProfile, ...profiles] = get().profiles;
-		await WebApi.setPinMappings(baseProfile);
-		return WebApi.setProfileOptions(profiles);
+		await WebApi.setPinMappings(omit(baseProfile, ['expanderPins']));
+		const result = await WebApi.setProfileOptions(
+			profiles.map((profile) => omit(profile, ['expanderPins'])),
+		);
+		// every saved profile keeps its own expander pin mappings
+		if (get().expander) {
+			await WebApi.setExpanderInputs({
+				profiles: get().profiles.map(({ expanderPins }) =>
+					packExpanderPins(expanderPins, true),
+				),
+			});
+		}
+		return result;
 	},
 	setPinInversionEnabled: (profileIndex, pinInversionEnabled) =>
 		set((state) => {

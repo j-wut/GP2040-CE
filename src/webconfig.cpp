@@ -2137,7 +2137,7 @@ std::string getExpanderInputs()
     const GpioMappings& base = Storage::getInstance().getGpioMappings();
     const size_t profileCount = 1 + std::size(profileOptions.gpioMappingsSets);
     // mappings are sent packed (see keymatrix.h) to keep the document small
-    DynamicJsonDocument doc(JSON_OBJECT_SIZE(4) + JSON_ARRAY_SIZE(EXPANDER_MAX_BOARDS) + JSON_ARRAY_SIZE(EXPANDER_MAX_PINS) + JSON_ARRAY_SIZE(profileCount)
+    DynamicJsonDocument doc(JSON_OBJECT_SIZE(5) + JSON_ARRAY_SIZE(EXPANDER_MAX_BOARDS) + JSON_ARRAY_SIZE(EXPANDER_MAX_PINS) * 2 + JSON_ARRAY_SIZE(profileCount)
         + profileCount * (JSON_OBJECT_SIZE(3) + JSON_ARRAY_SIZE(EXPANDER_MAX_PINS) * 2));
 
     doc["enabled"] = pcf8575.enabled;
@@ -2149,6 +2149,10 @@ std::string getExpanderInputs()
     // that found no free pin (changes need a reboot)
     JsonArray inputPins = doc.createNestedArray("inputPins");
     for (uint32_t i = 0; i < EXPANDER_MAX_PINS; i++) inputPins.add(expander.getInputPin(i));
+    // expander pin indexes set as outputs (on the add-on page)
+    JsonArray outputPins = doc.createNestedArray("outputPins");
+    for (uint32_t i = 0; i < EXPANDER_MAX_PINS && i < pcf8575.pins_count; i++)
+        if (pcf8575.pins[i].direction == GpioDirection::GPIO_DIRECTION_OUTPUT) outputPins.add(i);
     // profile 1 is the base mappings; a profile without its own uses profile 1's
     JsonArray profiles = doc.createNestedArray("profiles");
     for (size_t p = 0; p < profileCount; p++) {

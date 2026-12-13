@@ -4,6 +4,12 @@ export default {
 		"Mapping buttons to pins that aren't connected or available can leave the device in non-functional state. To clear the invalid configuration go to the <2>Reset Settings</2> page.",
 	'pin-viewer': 'GPIO Pin viewer',
 	'pin-pressed': 'Pressed GPIO Pin: {{pressedPin}}',
+	'expander-pins-title': 'GPIO expander pins',
+	'expander-not-found':
+		'The GPIO expander add-on is on, but no expander was found at startup. Check the I2C wiring and reboot.',
+	'expander-board': 'Expander {{expander}} (I2C address {{address}})',
+	'expander-pin-output': 'Output',
+	'expander-pin-no-bit': 'No free input pin',
 	'profile-label-title': 'Profile name',
 	'profile-label-description':
 		'Max 16 characters. Printable ASCII characters allowed.',

@@ -661,6 +661,19 @@ async function getKeyMatrixOptions() {
 	}
 }
 
+async function getExpanderInputs() {
+	try {
+		const response = await Http.get(`${baseUrl}/api/getExpanderInputs`);
+		return response.data;
+	} catch (error) {
+		console.error(error);
+	}
+}
+
+async function setExpanderInputs(options) {
+	return Http.post(`${baseUrl}/api/setExpanderInputs`, options);
+}
+
 async function setKeyMatrixOptions(options) {
 	return Http.post(`${baseUrl}/api/setKeyMatrixOptions`, options);
 }
@@ -797,6 +810,8 @@ export default {
 	setExpansionPins,
 	getKeyMatrixOptions,
 	setKeyMatrixOptions,
+	getExpanderInputs,
+	setExpanderInputs,
 	getHETriggerVoltage,
 	setHETriggerCalibrations,
 	getHETriggerCalibrations,
