@@ -21,7 +21,7 @@ import useProfilesStore, {
 	MaskPayload,
 	PinsType,
 } from '../Store/useProfilesStore';
-import { NUM_INPUT_PINS } from '../Data/KeyMatrixSwitches';
+import { matrixSwitchName, NUM_INPUT_PINS } from '../Data/KeyMatrixSwitches';
 
 const UNMAPPED: MaskPayload = {
 	action: BUTTON_ACTIONS.NONE,
@@ -153,7 +153,7 @@ const PinListSelect = ({
 			}
 			formatOptionLabel={(option, { context }) =>
 				context === 'value'
-					? `${prefix}${pins.indexOf(option.value) + 1}: ${option.value}`
+					? `${prefix}${pins.indexOf(option.value) + 1}: GP${option.value}`
 					: option.isDisabled && !pins.includes(option.value)
 						? t('KeyMatrix:gpio-option-used', { pin: option.value })
 						: t('KeyMatrix:gpio-option', { pin: option.value })
@@ -323,7 +323,7 @@ const KeyMatrix = () => {
 				<div className="alert alert-info" role="alert">
 					{t('KeyMatrix:sub-header-text')}
 				</div>
-				<p>{t('KeyMatrix:pin-note', { firstVirtual: firstVirtualPin })}</p>
+				<p>{t('KeyMatrix:pin-note')}</p>
 				<Row className="mb-3">
 					<Form.Group as={Col} sm={4}>
 						<Form.Label htmlFor="KeyMatrixRowPins">
@@ -446,7 +446,7 @@ const KeyMatrix = () => {
 						gridTemplateColumns: 'repeat(auto-fill, minmax(14rem, 1fr))',
 					}}
 				>
-					{switchPins.map((pin, index) => {
+					{switchPins.map((_, index) => {
 						const mapping = shownMappings[index] ?? UNMAPPED;
 						return (
 							<div
@@ -454,13 +454,13 @@ const KeyMatrix = () => {
 								className="d-flex align-items-center gap-2"
 							>
 								<div className="flex-shrink-0 small" style={{ width: '5rem' }}>
-									{t('KeyMatrix:switch-label', {
-										row: Math.floor(index / cols) + 1,
-										col: (index % cols) + 1,
-									})}
+									{matrixSwitchName({ index })}
 									<br />
 									<span className="text-secondary">
-										{t('KeyMatrix:pin-label', { pin })}
+										{t('KeyMatrix:switch-position', {
+											row: Math.floor(index / cols) + 1,
+											col: (index % cols) + 1,
+										})}
 									</span>
 								</div>
 								<div className="flex-grow-1">

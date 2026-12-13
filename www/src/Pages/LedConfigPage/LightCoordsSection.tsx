@@ -35,10 +35,7 @@ import {
 	isExtInputLight,
 } from '../../Data/Leds';
 import boards from '../../Data/Boards.json';
-import {
-	matrixSwitchName,
-	useKeyMatrixSwitches,
-} from '../../Data/KeyMatrixSwitches';
+import { matrixSwitchName, useKeyMatrix } from '../../Data/KeyMatrixSwitches';
 
 import { rgbIntToHex } from '../../Services/Utilities';
 import ColorSelector from './ColorSelector';
@@ -92,7 +89,7 @@ export default function LightCoordsSection({
 }) {
 	const { dimensions, containerRef } = useGetContainerDimensions();
 	const { t } = useTranslation('');
-	const matrixSwitches = useKeyMatrixSwitches();
+	const { switches: matrixSwitches, wirePins } = useKeyMatrix();
 
 	const gridId = useId();
 	const smallGridId = `${gridId}-small`;
@@ -415,45 +412,55 @@ export default function LightCoordsSection({
 										</>
 									) : (
 										<>
-											{Array.from({ length: GPIO_PIN_LENGTH }).map(
-												(_, pinIndex) => {
-													const matrixSwitch = matrixSwitches.find(
-														({ pin }) => pin === pinIndex,
-													);
-													return (
+											{(() => {
+												// GPIO buttons; a matrix row/column GPIO is a wire, and its
+												// pin is a matrix switch now
+												const gpioOptions = Array.from({
+													length: GPIO_PIN_LENGTH,
+												})
+													.map((_, pinIndex) => pinIndex)
+													.filter(
+														(pinIndex) =>
+															!wirePins.includes(pinIndex) &&
+															!matrixSwitches.some(
+																({ pin }) => pin === pinIndex,
+															),
+													)
+													.map((pinIndex) => (
 														<option key={pinIndex} value={pinIndex}>
-															{matrixSwitch
-																? t(
-																		'LedConfigPage:lightCoordsSection.matrix-switch-option',
-																		{
-																			name: matrixSwitchName(matrixSwitch),
-																			index: pinIndex,
-																		},
-																	)
-																: t(
-																		'LedConfigPage:lightCoordsSection.gpio-pin-option',
-																		{ index: pinIndex },
-																	)}
+															{t(
+																'LedConfigPage:lightCoordsSection.gpio-pin-option',
+																{ index: pinIndex },
+															)}
 														</option>
-													);
-												},
-											)}
-											{matrixSwitches
-												.filter(({ pin }) => pin >= GPIO_PIN_LENGTH)
-												.map((matrixSwitch) => (
-													<option
-														key={matrixSwitch.pin}
-														value={matrixSwitch.pin}
-													>
-														{t(
-															'LedConfigPage:lightCoordsSection.matrix-switch-option',
-															{
-																name: matrixSwitchName(matrixSwitch),
-																index: matrixSwitch.pin,
-															},
-														)}
-													</option>
-												))}
+													));
+												if (!matrixSwitches.length) return gpioOptions;
+												return (
+													<>
+														<optgroup
+															label={t(
+																'LedConfigPage:lightCoordsSection.gpio-group',
+															)}
+														>
+															{gpioOptions}
+														</optgroup>
+														<optgroup
+															label={t(
+																'LedConfigPage:lightCoordsSection.matrix-group',
+															)}
+														>
+															{matrixSwitches.map((matrixSwitch) => (
+																<option
+																	key={`matrix-${matrixSwitch.pin}`}
+																	value={matrixSwitch.pin}
+																>
+																	{matrixSwitchName(matrixSwitch)}
+																</option>
+															))}
+														</optgroup>
+													</>
+												);
+											})()}
 										</>
 									)}
 								</FormSelect>
