@@ -1014,6 +1014,40 @@ app.get('/api/getExpansionPins', (req, res) => {
 	});
 });
 
+app.get('/api/getExpanderInputs', (req, res) => {
+	const inputPins = Array.from({ length: 32 }, (_, i) =>
+		i < 16 && i !== 15 ? 59 + i : -1,
+	);
+	// the 4x11 matrix leaves bits 59-63, then idle GPIO bits are borrowed
+	for (let i = 5; i < 15; i++)
+		inputPins[i] = [0, 1, 2, 3, 4, 23, 24, 25, 26, 27][i - 5];
+	return res.send({
+		enabled: true,
+		addresses: [0x20],
+		inputPins,
+		outputPins: [15],
+		profiles: [
+			{
+				custom: true,
+				actions: Array.from({ length: 32 }, (_, i) =>
+					i === 0 ? 3 + 10 : i === 1 ? 4 + 10 : 0,
+				),
+				buttonMasks: Array.from({ length: 32 }, () => 0),
+			},
+			{ custom: false, actions: [], buttonMasks: [] },
+			{ custom: false, actions: [], buttonMasks: [] },
+			{ custom: false, actions: [], buttonMasks: [] },
+			{ custom: false, actions: [], buttonMasks: [] },
+			{ custom: false, actions: [], buttonMasks: [] },
+		],
+	});
+});
+
+app.post('/api/setExpanderInputs', (req, res) => {
+	console.log(JSON.stringify(req.body));
+	return res.send(req.body);
+});
+
 app.get('/api/getHETriggerCalibrations', (req, res) => {
 	var triggers = [];
 	triggers.push(
@@ -1491,7 +1525,8 @@ app.get('/api/getMemoryReport', (req, res) => {
 app.get('/api/getHeldPins', async (req, res) => {
 	await new Promise((resolve) => setTimeout(resolve, 2000));
 	return res.send({
-		heldPins: [7],
+		heldPins: [],
+		heldExpanderPins: [3],
 	});
 });
 

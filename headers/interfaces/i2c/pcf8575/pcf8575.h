@@ -33,7 +33,11 @@ class PCF8575 : public I2CDeviceBase {
         void setAddress(uint8_t addr) { this->address = addr; }
 
         void send(uint16_t value);
+        // set only the pins in mask, keeping the others as last sent
+        void write(uint16_t mask, uint16_t bits);
         uint16_t receive();
+        // false on a bus error (nothing read)
+        bool read(uint16_t& value);
 
         uint16_t pins() { return dataReceived; }
 
@@ -43,7 +47,7 @@ class PCF8575 : public I2CDeviceBase {
         const uint16_t initialValue = 0xFFFF;
         uint8_t uc[128] = {0};
 
-        uint16_t dataSent = 0;
+        uint16_t dataSent = initialValue;
         uint16_t dataReceived = initialValue;
     protected:
         PeripheralI2C* i2c = nullptr;

@@ -48,6 +48,7 @@ import { MultiValue, SingleValue } from 'react-select';
 import InfoCircle from '../Icons/InfoCircle';
 import WebApi from '../Services/WebApi';
 import useLedsPreview from '../Hooks/useLedsPreview';
+import { EXPANDER_PINS_PER_BOARD, expanderPinName } from '../Data/ExpanderPins';
 
 const ProfileLabel = memo(function ProfileLabel({
 	profileIndex,
@@ -87,12 +88,32 @@ const ProfileLabel = memo(function ProfileLabel({
 	);
 });
 
+// GPIOs the keyboard matrix uses as row/column wires. They aren't inputs, so
+// the pin mapping page doesn't show them. One request per page load.
+let matrixWirePinsRequest: Promise<number[]> | null = null;
+const useMatrixWirePins = () => {
+	const [wirePins, setWirePins] = useState<number[]>([]);
+	useEffect(() => {
+		let active = true;
+		if (!matrixWirePinsRequest)
+			matrixWirePinsRequest = WebApi.getKeyMatrixOptions().then((data) =>
+				data?.enabled ? [...(data.rowPins ?? []), ...(data.colPins ?? [])] : [],
+			);
+		matrixWirePinsRequest.then((pins) => active && setWirePins(pins));
+		return () => {
+			active = false;
+		};
+	}, []);
+	return wirePins;
+};
+
 const PinSelectList = memo(function PinSelectList({
 	profileIndex,
 }: {
 	profileIndex: number;
 }) {
 	const setProfilePin = useProfilesStore((state) => state.setProfilePin);
+	const matrixWirePins = useMatrixWirePins();
 	const { activateLedsOnId, turnOffLedTestModes } = useLedsPreview();
 	const togglePinInverted = useProfilesStore(
 		(state) => state.togglePinInverted,
@@ -131,12 +152,21 @@ const PinSelectList = memo(function PinSelectList({
 		[buttonNames],
 	);
 
+	// pin keys are pin00, pin01...; matrix row/column wires are left out
+	const shownPins = Object.entries(pins)
+		.map(([pin, pinData]) => ({ pin, pinData, index: Number(pin.slice(3)) }))
+		.filter(({ index }) => !matrixWirePins.includes(index));
+
 	return (
 		<div
 			className="pin-grid gap-3 mt-2"
-			style={{ '--pin-count': Object.entries(pins).length > 32 ? 12 : 15 }}
+			style={{
+				'--pin-count': Math.ceil(
+					shownPins.length / (Object.entries(pins).length > 32 ? 4 : 2),
+				),
+			}}
 		>
-			{Object.entries(pins).map(([pin, pinData], index) => (
+			{shownPins.map(({ pin, pinData, index }) => (
 				<div key={`select-${index}`} className="d-flex align-items-center">
 					<div
 						className="d-flex flex-shrink-0 align-items-center gap-1"
@@ -172,6 +202,117 @@ const PinSelectList = memo(function PinSelectList({
 	);
 });
 
+// GPIO expander pins (named E<expander>-<pin>), mapped per profile like GPIO pins.
+// Only shown when the expander add-on is on.
+const ExpanderPinSelectList = memo(function ExpanderPinSelectList({
+	profileIndex,
+}: {
+	profileIndex: number;
+}) {
+	const { t } = useTranslation('');
+	const expander = useProfilesStore((state) => state.expander);
+	const setExpanderPin = useProfilesStore((state) => state.setExpanderPin);
+	const expanderPins = useProfilesStore(
+		(state) => state.profiles[profileIndex].expanderPins,
+	);
+	const { activateLedsOnId, turnOffLedTestModes } = useLedsPreview();
+	const { buttonLabels } = useContext(AppContext);
+	const { buttonLabelType, swapTpShareLabels } = buttonLabels;
+	const CURRENT_BUTTONS = getButtonLabels(buttonLabelType, swapTpShareLabels);
+	const buttonNames = omit(CURRENT_BUTTONS, ['label', 'value']);
+
+	const getOptionLabel = useCallback(
+		(option: OptionType) => {
+			const labelKey = option.label?.split('BUTTON_PRESS_')?.pop();
+			return (
+				(labelKey && buttonNames[labelKey]) ||
+				t(`Proto:GpioAction.${option.label}`)
+			);
+		},
+		[buttonNames],
+	);
+
+	if (!expander?.enabled || !expanderPins) return null;
+
+	const boards = expander.addresses;
+	return (
+		<>
+			<hr />
+			<h6>{t('PinMapping:expander-pins-title')}</h6>
+			{boards.length === 0 && (
+				<Form.Text muted>{t('PinMapping:expander-not-found')}</Form.Text>
+			)}
+			{boards.map((address, board) => (
+				<div key={`expander-${board}`} className="mb-2">
+					<Form.Text muted>
+						{t('PinMapping:expander-board', {
+							expander: board + 1,
+							address: `0x${address.toString(16)}`,
+						})}
+					</Form.Text>
+					<div
+						className="pin-grid gap-3 mt-2"
+						style={{
+							'--pin-count': EXPANDER_PINS_PER_BOARD / 4,
+							gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+						}}
+					>
+						{Array.from({ length: EXPANDER_PINS_PER_BOARD }, (_, pin) => {
+							const index = board * EXPANDER_PINS_PER_BOARD + pin;
+							const inputPin = expander.inputPins[index] ?? -1;
+							const isOutput = expander.outputPins.includes(index);
+							const unavailable = isOutput || inputPin < 0;
+							return (
+								<div
+									key={`expander-select-${index}`}
+									className="d-flex align-items-center"
+								>
+									<div
+										className="d-flex flex-shrink-0 align-items-center gap-1"
+										style={{ width: '3.5rem' }}
+									>
+										<label>{expanderPinName(index)}</label>
+									</div>
+									<CustomSelect
+										isClearable
+										isMulti={!unavailable}
+										options={groupedOptions}
+										isDisabled={unavailable}
+										placeholder={
+											isOutput
+												? t('PinMapping:expander-pin-output')
+												: inputPin < 0
+													? t('PinMapping:expander-pin-no-bit')
+													: undefined
+										}
+										getOptionLabel={getOptionLabel}
+										onChange={(
+											selected:
+												| MultiValue<OptionType>
+												| SingleValue<OptionType>,
+										) =>
+											setExpanderPin(
+												profileIndex,
+												index,
+												selectionToMapping(selected),
+											)
+										}
+										value={
+											unavailable ? null : getMultiValue(expanderPins[index])
+										}
+										onFocus={() => inputPin >= 0 && activateLedsOnId(inputPin)}
+										onBlur={turnOffLedTestModes}
+									/>
+								</div>
+							);
+						})}
+					</div>
+				</div>
+			))}
+		</>
+	);
+});
+
 const PinSection = memo(function PinSection({
 	profileIndex,
 }: {
@@ -180,6 +321,7 @@ const PinSection = memo(function PinSection({
 	const { t } = useTranslation('');
 	const copyBaseProfile = useProfilesStore((state) => state.copyBaseProfile);
 	const setProfilePin = useProfilesStore((state) => state.setProfilePin);
+	const setExpanderPin = useProfilesStore((state) => state.setExpanderPin);
 	const saveProfiles = useProfilesStore((state) => state.saveProfiles);
 	const toggleProfileEnabled = useProfilesStore(
 		(state) => state.toggleProfileEnabled,
@@ -306,9 +448,22 @@ const PinSection = memo(function PinSection({
 					<hr />
 
 					<PinSelectList profileIndex={profileIndex} />
+					<ExpanderPinSelectList profileIndex={profileIndex} />
 					<div className="d-flex gap-3 my-3">
 						<CaptureButton
 							labels={Object.values(buttonNames)}
+							onExpanderPin={(label, expanderPin) =>
+								setExpanderPin(profileIndex, expanderPin, {
+									action:
+										BUTTON_ACTIONS[
+											`BUTTON_PRESS_${invert(buttonNames)[
+												label
+											].toUpperCase()}` as PinActionKeys
+										],
+									customButtonMask: 0,
+									customDpadMask: 0,
+								})
+							}
 							onChange={(label, pin) =>
 								setProfilePin(
 									profileIndex,
@@ -348,7 +503,7 @@ export default function PinMapping() {
 	const profiles = useProfilesStore((state) => state.profiles);
 	const loadingProfiles = useProfilesStore((state) => state.loadingProfiles);
 
-	const [pressedPin, setPressedPin] = useState<number | null>(null);
+	const [pressedPin, setPressedPin] = useState<number | string | null>(null);
 	const { t } = useTranslation('');
 
 	useEffect(() => {
@@ -397,6 +552,9 @@ export default function PinMapping() {
 							buttonLabel={t('PinMapping:pin-viewer')}
 							labels={['']}
 							onChange={(_, pin) => setPressedPin(pin)}
+							onExpanderPin={(_, expanderPin) =>
+								setPressedPin(expanderPinName(expanderPin))
+							}
 						/>
 					</div>
 					{pressedPin !== null && (

@@ -6,6 +6,9 @@ import WebApi from '../Services/WebApi';
 type CaptureButtonTypes = {
 	labels: string[];
 	onChange: (label: string, pin: number) => void;
+	// called instead of onChange when a GPIO expander pin is pressed; without
+	// it, expander pins are ignored
+	onExpanderPin?: (label: string, expanderPin: number) => void;
 	small?: boolean;
 	buttonLabel?: string;
 };
@@ -13,6 +16,7 @@ type CaptureButtonTypes = {
 const CaptureButton = ({
 	labels,
 	onChange,
+	onExpanderPin,
 	small = false,
 	buttonLabel,
 }: CaptureButtonTypes) => {
@@ -42,8 +46,11 @@ const CaptureButton = ({
 
 		const data = await WebApi.getHeldPins(controller.current.signal);
 		const pin = data?.heldPins?.at(0);
+		const expanderPin = data?.heldExpanderPins?.at(0);
 
 		if (!isNaN(pin)) onChange(currentLabel, pin);
+		else if (onExpanderPin && !isNaN(expanderPin))
+			onExpanderPin(currentLabel, expanderPin);
 
 		// Gets called for both skip and stop
 		if (data.canceled) {

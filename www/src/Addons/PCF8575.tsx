@@ -119,63 +119,80 @@ const ExpansionPinsForm = ({
 	};
 	return (
 		<div>
-			<div className="pin-grid-PCF8575 gap-3 mt-2">
-				{Object.entries(pins[expansionType][0]).map(([pin, pinData], index) => (
-					<div
-						key={`select-${index}`}
-						className="d-flex align-items-center gap-2"
-					>
-						<div className="d-flex flex-shrink-0" style={{ width: '3rem' }}>
-							<label htmlFor={pin}>GP{index}</label>
-						</div>
-						<div className="w-20">
-							<CustomSelect
-								inputId={`pinMode${pin}`}
-								isSearchable={false}
-								isClearable={false}
-								options={pinDirections}
-								value={getPinDirection(pinData.direction)}
-								getOptionLabel={(option) => {
-									const labelKey = option.label.replace('_', '.').toLowerCase();
-									return t(`Proto:GpioDirection.${option.label}`);
-								}}
-								onChange={(change) =>
-									setPinDirection(
-										expansionType,
-										0,
-										pin,
-										change?.value === undefined ? -10 : change.value, // On clear set to -10
-									)
-								}
-							/>
-						</div>
-						<CustomSelect
-							inputId={pin}
-							isClearable
-							isSearchable
-							options={options}
-							value={getOption(pinData, pinData.option)}
-							isDisabled={!isSelectable(pinData.option)}
-							getOptionLabel={(option) => {
-								const labelKey = option.label.split('BUTTON_PRESS_').pop();
-								// Need to fallback as some button actions are not part of button names
-								return (
-									(labelKey && buttonNames[labelKey]) ||
-									t(`Proto:GpioAction.${option.label}`)
-								);
-							}}
-							onChange={(change) =>
-								setPinAction(
-									expansionType,
-									0,
-									pin,
-									change?.value === undefined ? -10 : change.value, // On clear set to -10
-								)
-							}
-						/>
+			<p className="text-muted">{t('PCF8575:input-pins-note')}</p>
+			{pins[expansionType].map((boardPins, board) => (
+				<div key={`expander-${board}`}>
+					<h6 className="mt-3">
+						{t('PCF8575:expander-title', { expander: board + 1 })}
+					</h6>
+					<div className="pin-grid-PCF8575 gap-3 mt-2">
+						{Object.entries(boardPins).map(([pin, pinData], index) => (
+							<div
+								key={`select-${board}-${index}`}
+								className="d-flex align-items-center gap-2"
+							>
+								<div className="d-flex flex-shrink-0" style={{ width: '3rem' }}>
+									<label
+										htmlFor={`${board}-${pin}`}
+									>{`E${board + 1}-${index}`}</label>
+								</div>
+								<div className="w-20">
+									<CustomSelect
+										inputId={`pinMode${board}-${pin}`}
+										isSearchable={false}
+										isClearable={false}
+										options={pinDirections}
+										value={getPinDirection(pinData.direction)}
+										getOptionLabel={(option) =>
+											t(`Proto:GpioDirection.${option.label}`)
+										}
+										onChange={(change) =>
+											setPinDirection(
+												expansionType,
+												board,
+												pin,
+												change?.value === undefined ? -10 : change.value, // On clear set to -10
+											)
+										}
+									/>
+								</div>
+								{pinData.direction === PIN_DIRECTIONS.GPIO_DIRECTION_OUTPUT ? (
+									<CustomSelect
+										inputId={`${board}-${pin}`}
+										isClearable
+										isSearchable
+										options={options}
+										value={getOption(pinData, pinData.option)}
+										isDisabled={!isSelectable(pinData.option)}
+										getOptionLabel={(option) => {
+											const labelKey = option.label
+												.split('BUTTON_PRESS_')
+												.pop();
+											// Need to fallback as some button actions are not part of button names
+											return (
+												(labelKey && buttonNames[labelKey]) ||
+												t(`Proto:GpioAction.${option.label}`)
+											);
+										}}
+										onChange={(change) =>
+											setPinAction(
+												expansionType,
+												board,
+												pin,
+												change?.value === undefined ? -10 : change.value, // On clear set to -10
+											)
+										}
+									/>
+								) : (
+									<span className="text-muted small">
+										{t('PCF8575:input-pin-mapped')}
+									</span>
+								)}
+							</div>
+						))}
 					</div>
-				))}
-			</div>
+				</div>
+			))}
 			<Button type="button" onClick={handleSave} className="my-4">
 				{t('Common:button-save-label')}
 			</Button>

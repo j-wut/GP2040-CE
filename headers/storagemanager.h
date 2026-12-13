@@ -16,6 +16,7 @@
 
 #include "config.pb.h"
 #include "keymatrix.h"
+#include "expanderinputs.h"
 #include <atomic>
 #include "pico/critical_section.h"
 #include "eventmanager.h"
@@ -47,6 +48,8 @@ public:
 	ProfileOptions& getProfileOptions() { return config.profileOptions; }
 	GpioMappingInfo* getProfilePinMappings() { return functionalPinMappings; }
 	Mask_t getPressedGpios() const;
+	// pressed real GPIOs, read from the pins themselves even where an expander input borrows the bit
+	Mask_t getPressedGpioPins() const;
 	PeripheralOptions& getPeripheralOptions() { return config.peripheralOptions; }
 	BootModeOptions& getBootModeOptions() { return config.bootModeOptions; }
 
@@ -67,6 +70,8 @@ public:
 	void setBootModeFunctionalPinMappings();
 	// the mappings that hold a profile's keyboard matrix switches (the profile's own, or the base profile's)
 	const GpioMappings& getKeyMatrixMappings(const GpioMappings* profile) const;
+	// the mappings that hold a profile's GPIO expander inputs (the profile's own, or the base profile's)
+	const GpioMappings& getExpanderMappings(const GpioMappings* profile) const;
 	// a boot mode pin mask: pins 0-31 and pins 32-63 (keyboard matrix switches)
 	static Mask_t getBootModeMask(int32_t low, uint32_t high) {
 		return Mask_t{(uint32_t)low} | (Mask_t{high} << 32);

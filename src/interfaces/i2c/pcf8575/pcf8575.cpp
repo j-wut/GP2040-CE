@@ -17,11 +17,23 @@ void PCF8575::send(uint16_t value) {
     i2c->write(address, uc, 2);
 }
 
+void PCF8575::write(uint16_t mask, uint16_t bits) {
+    send((dataSent & ~mask) | (bits & mask));
+}
+
 uint16_t PCF8575::receive() {
-    uint8_t readBytes[2];
-    i2c->read(address, readBytes, 2);
-    dataReceived = ((readBytes[0] << 0) | (readBytes[1] << 8));
+    uint16_t value;
+    read(value);
     return dataReceived;
+}
+
+bool PCF8575::read(uint16_t& value) {
+    uint8_t readBytes[2];
+    if (i2c->read(address, readBytes, 2) != 2)
+        return false;
+    dataReceived = ((readBytes[0] << 0) | (readBytes[1] << 8));
+    value = dataReceived;
+    return true;
 }
 
 void PCF8575::setPin(uint8_t pinNumber, uint8_t value) {
