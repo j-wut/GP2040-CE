@@ -2,6 +2,7 @@
 #define PCF8575ADDON_H
 
 #include "pcf8575.h"
+#include "expanderinputs.h"
 
 #include "gpaddon.h"
 
@@ -146,29 +147,11 @@ public:
     virtual void reinit() {}
     virtual std::string name() { return PCF8575AddonName; }
 
+    // output pins, by expander pin index
     std::map<uint8_t, GpioMappingInfo> pinRef;
 private:
-    PCF8575* pcf;
-
-    bool inputButtonUp = false;
-    bool inputButtonDown = false;
-    bool inputButtonLeft = false;
-    bool inputButtonRight = false;
-    bool inputButtonB1 = false;
-    bool inputButtonB2 = false;
-    bool inputButtonB3 = false;
-    bool inputButtonB4 = false;
-    bool inputButtonL1 = false;
-    bool inputButtonR1 = false;
-    bool inputButtonL2 = false;
-    bool inputButtonR2 = false;
-    bool inputButtonS1 = false;
-    bool inputButtonS2 = false;
-    bool inputButtonL3 = false;
-    bool inputButtonR3 = false;
-    bool inputButtonA1 = false;
-    bool inputButtonA2 = false;
-    bool inputButtonFN = false;
+    // last output pin values written to each expander (none yet)
+    uint32_t lastSent[EXPANDER_MAX_BOARDS] = { 0x10000, 0x10000 };
 };
 
 #endif  // _I2CAnalog_H_

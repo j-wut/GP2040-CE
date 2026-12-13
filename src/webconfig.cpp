@@ -38,6 +38,7 @@
 #include "lwip/mem.h"
 #include "addons/input_macro.h"
 #include "keymatrix.h"
+#include "expanderinputs.h"
 
 #define PATH_CGI_ACTION "/cgi/action"
 
@@ -1937,43 +1938,28 @@ std::string setPeripheralOptions()
     return serialize_json(doc);
 }
 
+// direction of each expander pin, and the button each output pin shows, as
+// pins.pcf8575[expander][pinNN]
 std::string getExpansionPins()
 {
-    const size_t capacity = JSON_OBJECT_SIZE(100);
-    DynamicJsonDocument doc(capacity);
-    GpioMappingInfo* gpioMappings = Storage::getInstance().getAddonOptions().pcf8575Options.pins;
-    writeDoc(doc, "pins", "pcf8575", 0, "pin00", "option", gpioMappings[0].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin00", "direction", gpioMappings[0].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin01", "option", gpioMappings[1].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin01", "direction", gpioMappings[1].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin02", "option", gpioMappings[2].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin02", "direction", gpioMappings[2].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin03", "option", gpioMappings[3].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin03", "direction", gpioMappings[3].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin04", "option", gpioMappings[4].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin04", "direction", gpioMappings[4].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin05", "option", gpioMappings[5].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin05", "direction", gpioMappings[5].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin06", "option", gpioMappings[6].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin06", "direction", gpioMappings[6].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin07", "option", gpioMappings[7].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin07", "direction", gpioMappings[7].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin08", "option", gpioMappings[8].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin08", "direction", gpioMappings[8].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin09", "option", gpioMappings[9].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin09", "direction", gpioMappings[9].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin10", "option", gpioMappings[10].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin10", "direction", gpioMappings[10].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin11", "option", gpioMappings[11].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin11", "direction", gpioMappings[11].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin12", "option", gpioMappings[12].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin12", "direction", gpioMappings[12].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin13", "option", gpioMappings[13].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin13", "direction", gpioMappings[13].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin14", "option", gpioMappings[14].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin14", "direction", gpioMappings[14].direction);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin15", "option", gpioMappings[15].action);
-    writeDoc(doc, "pins", "pcf8575", 0, "pin15", "direction", gpioMappings[15].direction);
+    DynamicJsonDocument doc(JSON_OBJECT_SIZE(1) + JSON_OBJECT_SIZE(1) + JSON_ARRAY_SIZE(EXPANDER_MAX_BOARDS)
+        + EXPANDER_MAX_BOARDS * JSON_OBJECT_SIZE(EXPANDER_PINS_PER_BOARD)
+        + EXPANDER_MAX_PINS * JSON_OBJECT_SIZE(2));
+    const PCF8575Options& options = Storage::getInstance().getAddonOptions().pcf8575Options;
+    static const char* const pinNames[EXPANDER_PINS_PER_BOARD] = {
+        "pin00", "pin01", "pin02", "pin03", "pin04", "pin05", "pin06", "pin07",
+        "pin08", "pin09", "pin10", "pin11", "pin12", "pin13", "pin14", "pin15",
+    };
+    JsonArray boards = doc.createNestedObject("pins").createNestedArray("pcf8575");
+    for (uint32_t b = 0; b < EXPANDER_MAX_BOARDS; b++) {
+        JsonObject board = boards.createNestedObject();
+        for (uint32_t p = 0; p < EXPANDER_PINS_PER_BOARD; p++) {
+            const GpioMappingInfo& info = options.pins[b * EXPANDER_PINS_PER_BOARD + p];
+            JsonObject pin = board.createNestedObject(pinNames[p]);
+            pin["option"] = info.action;
+            pin["direction"] = info.direction;
+        }
+    }
     return serialize_json(doc);
 }
 
@@ -1981,21 +1967,26 @@ std::string setExpansionPins()
 {
     DynamicJsonDocument doc = get_post_data();
 
-    GpioMappingInfo* gpioMappings = Storage::getInstance().getAddonOptions().pcf8575Options.pins;
+    PCF8575Options& options = Storage::getInstance().getAddonOptions().pcf8575Options;
 
     char pinName[6];
-    for (uint16_t pin = 0; pin < 16; pin++) {
-        snprintf(pinName, 6, "pin%0*d", 2, pin);
-        // setting a pin shouldn't change a new existing addon/reserved pin
-        if (gpioMappings[pin].action != GpioAction::RESERVED &&
-                gpioMappings[pin].action != GpioAction::ASSIGNED_TO_ADDON &&
-                (GpioAction)doc["pins"]["pcf8575"][0][pinName]["option"] != GpioAction::RESERVED &&
-                (GpioAction)doc["pins"]["pcf8575"][0][pinName]["option"] != GpioAction::ASSIGNED_TO_ADDON) {
-            gpioMappings[pin].action = (GpioAction)doc["pins"]["pcf8575"][0][pinName]["option"];
-            gpioMappings[pin].direction = (GpioDirection)doc["pins"]["pcf8575"][0][pinName]["direction"];
+    JsonArrayConst boards = doc["pins"]["pcf8575"].as<JsonArrayConst>();
+    for (uint32_t b = 0; b < EXPANDER_MAX_BOARDS && b < boards.size(); b++) {
+        for (uint16_t p = 0; p < EXPANDER_PINS_PER_BOARD; p++) {
+            snprintf(pinName, 6, "pin%02d", p);
+            JsonVariantConst pin = boards[b][pinName];
+            if (pin.isNull()) continue;
+            GpioMappingInfo& info = options.pins[b * EXPANDER_PINS_PER_BOARD + p];
+            const GpioAction action = (GpioAction)pin["option"].as<int>();
+            // setting a pin shouldn't change a new existing addon/reserved pin
+            if (info.action != GpioAction::RESERVED && info.action != GpioAction::ASSIGNED_TO_ADDON &&
+                    action != GpioAction::RESERVED && action != GpioAction::ASSIGNED_TO_ADDON) {
+                info.action = action;
+                info.direction = (GpioDirection)pin["direction"].as<int>();
+            }
         }
     }
-    Storage::getInstance().getAddonOptions().pcf8575Options.pins_count = 16;
+    options.pins_count = EXPANDER_MAX_PINS;
 
     EventManager::getInstance().triggerEvent(new GPStorageSaveEvent(true));
 
@@ -2131,6 +2122,80 @@ std::string setKeyMatrixOptions()
         }
         mappings.matrixSwitchActions_count = std::size(mappings.matrixSwitchActions);
         mappings.matrixSwitchButtonMasks_count = std::size(mappings.matrixSwitchButtonMasks);
+    }
+
+    EventManager::getInstance().triggerEvent(new GPStorageSaveEvent(true));
+    return serialize_json(doc);
+}
+
+// GPIO expander (PCF8575) input pins, mapped per profile like GPIO pins
+std::string getExpanderInputs()
+{
+    const PCF8575Options& pcf8575 = Storage::getInstance().getAddonOptions().pcf8575Options;
+    const ExpanderInputs& expander = ExpanderInputs::getInstance();
+    const ProfileOptions& profileOptions = Storage::getInstance().getProfileOptions();
+    const GpioMappings& base = Storage::getInstance().getGpioMappings();
+    const size_t profileCount = 1 + std::size(profileOptions.gpioMappingsSets);
+    // mappings are sent packed (see keymatrix.h) to keep the document small
+    DynamicJsonDocument doc(JSON_OBJECT_SIZE(4) + JSON_ARRAY_SIZE(EXPANDER_MAX_BOARDS) + JSON_ARRAY_SIZE(EXPANDER_MAX_PINS) + JSON_ARRAY_SIZE(profileCount)
+        + profileCount * (JSON_OBJECT_SIZE(3) + JSON_ARRAY_SIZE(EXPANDER_MAX_PINS) * 2));
+
+    doc["enabled"] = pcf8575.enabled;
+    // I2C address of each expander found, expander 1 first
+    JsonArray addresses = doc.createNestedArray("addresses");
+    for (uint8_t b = 0; b < expander.getBoardCount(); b++) addresses.add(expander.getBoardAddress(b));
+    // input pin number of each expander pin index ((expander - 1) * 16 + pin) in
+    // the running firmware: -1 for an output pin, a missing expander or an input
+    // that found no free pin (changes need a reboot)
+    JsonArray inputPins = doc.createNestedArray("inputPins");
+    for (uint32_t i = 0; i < EXPANDER_MAX_PINS; i++) inputPins.add(expander.getInputPin(i));
+    // profile 1 is the base mappings; a profile without its own uses profile 1's
+    JsonArray profiles = doc.createNestedArray("profiles");
+    for (size_t p = 0; p < profileCount; p++) {
+        const GpioMappings& mappings = p == 0 ? base : profileOptions.gpioMappingsSets[p - 1];
+        const bool custom = p == 0 || &Storage::getInstance().getExpanderMappings(&mappings) == &mappings;
+        JsonObject profile = profiles.createNestedObject();
+        profile["custom"] = custom;
+        JsonArray actions = profile.createNestedArray("actions");
+        JsonArray buttonMasks = profile.createNestedArray("buttonMasks");
+        if (!custom) continue;
+        for (pb_size_t i = 0; i < mappings.expanderPinActions_count && i < mappings.expanderPinButtonMasks_count; i++) {
+            actions.add(mappings.expanderPinActions[i]);
+            buttonMasks.add(mappings.expanderPinButtonMasks[i]);
+        }
+    }
+    return serialize_json(doc);
+}
+
+std::string setExpanderInputs()
+{
+    DynamicJsonDocument doc = get_post_data();
+
+    // profile 1 is the base mappings, profiles 2-6 either have their own
+    // ("custom") or use profile 1's
+    ProfileOptions& profileOptions = Storage::getInstance().getProfileOptions();
+    GpioMappings& base = Storage::getInstance().getGpioMappings();
+    size_t profileIndex = 0;
+    for (JsonVariantConst profile : doc["profiles"].as<JsonArrayConst>()) {
+        if (profileIndex > std::size(profileOptions.gpioMappingsSets)) break;
+        GpioMappings& mappings = profileIndex == 0 ? base : profileOptions.gpioMappingsSets[profileIndex - 1];
+        profileIndex++;
+        if (&mappings != &base && !profile["custom"].as<bool>()) {
+            mappings.expanderPinActions_count = 0;
+            mappings.expanderPinButtonMasks_count = 0;
+            continue;
+        }
+        JsonArrayConst actions = profile["actions"].as<JsonArrayConst>();
+        JsonArrayConst buttonMasks = profile["buttonMasks"].as<JsonArrayConst>();
+        for (pb_size_t i = 0; i < std::size(mappings.expanderPinActions); i++) {
+            const uint32_t packed = i < actions.size() ? actions[i].as<uint32_t>() : 0;
+            // expander inputs are plain inputs; they can't be reserved or handed to an add-on
+            const GpioMappingInfo info = unpackSwitchMapping(packed, 0);
+            mappings.expanderPinActions[i] = packSwitchAction(info.action, info.customDpadMask);
+            mappings.expanderPinButtonMasks[i] = i < buttonMasks.size() ? buttonMasks[i].as<uint32_t>() : 0;
+        }
+        mappings.expanderPinActions_count = std::size(mappings.expanderPinActions);
+        mappings.expanderPinButtonMasks_count = std::size(mappings.expanderPinButtonMasks);
     }
 
     EventManager::getInstance().triggerEvent(new GPStorageSaveEvent(true));
@@ -3265,19 +3330,34 @@ std::string getHeldPins()
         }
     }
 
+    // GPIO expander input pins are watched too, by expander pin number
+    ExpanderInputs& expander = ExpanderInputs::getInstance();
+    const auto readPressed = [&](uint64_t& gpios, uint32_t& expanderPins) -> void {
+        // the real GPIOs, even where an expander input borrows the bit
+        gpios = Storage::getInstance().getPressedGpioPins() & ((uint64_t{1} << NUM_BANK0_GPIOS) - 1);
+        expander.scan();
+        expanderPins = expander.getPressedExpanderPins();
+    };
+
     std::set<uint> heldPinsSet;
+    std::set<uint> heldExpanderPinsSet;
     uint32_t startTime = getMillis();
-    uint64_t oldState = Storage::getInstance().getPressedGpios() & ((uint64_t{1} << NUM_BANK0_GPIOS) - 1);
+    uint64_t oldState;
+    uint32_t oldExpanderState;
+    readPressed(oldState, oldExpanderState);
     uint32_t debounceTime = 0;
     bool isAnyPinHeld = false;
 
     // Monitor pins for 5 seconds
     while (!_abortGetHeldPins && (getMillis() - startTime) < 5000) {
-        uint64_t newState = Storage::getInstance().getPressedGpios() & ((uint64_t{1} << NUM_BANK0_GPIOS) - 1);
+        uint64_t newState;
+        uint32_t newExpanderState;
+        readPressed(newState, newExpanderState);
 
         uint64_t changedPins = newState & ~oldState;
-        if (isAnyPinHeld && changedPins == 0) break; // Pins released
-        if (changedPins == 0) debounceTime = 0;
+        uint32_t changedExpanderPins = newExpanderState & ~oldExpanderState;
+        if (isAnyPinHeld && changedPins == 0 && changedExpanderPins == 0) break; // Pins released
+        if (changedPins == 0 && changedExpanderPins == 0) debounceTime = 0;
         uint32_t currentTime = getMillis();
 
         for (uint32_t pin = 0; pin < NUM_BANK0_GPIOS; pin++) {
@@ -3288,6 +3368,15 @@ std::string getHeldPins()
                 if (debounceTime == 0) debounceTime = currentTime;
                 if ((currentTime - debounceTime) > 5) { // 5ms debounce
                     heldPinsSet.insert(pin);
+                    isAnyPinHeld = true;
+                }
+            }
+        }
+        for (uint32_t pin = 0; pin < EXPANDER_MAX_PINS; pin++) {
+            if (changedExpanderPins & (uint32_t{1} << pin)) {
+                if (debounceTime == 0) debounceTime = currentTime;
+                if ((currentTime - debounceTime) > 5) { // 5ms debounce
+                    heldExpanderPinsSet.insert(pin);
                     isAnyPinHeld = true;
                 }
             }
@@ -3303,6 +3392,8 @@ std::string getHeldPins()
 
     auto heldPins = doc.createNestedArray("heldPins");
     for (uint32_t pin : heldPinsSet) heldPins.add(pin);
+    auto heldExpanderPins = doc.createNestedArray("heldExpanderPins");
+    for (uint32_t pin : heldExpanderPinsSet) heldExpanderPins.add(pin);
 
     return serialize_json(doc);
 }
@@ -3518,8 +3609,10 @@ static const std::pair<const char*, HandlerFuncPtr> handlerFuncs[] =
     { "/api/getPeripheralOptions", getPeripheralOptions },
     { "/api/getI2CPeripheralMap", getI2CPeripheralMap },
     { "/api/setExpansionPins", setExpansionPins },
+    { "/api/setExpanderInputs", setExpanderInputs },
     { "/api/getExpansionPins", getExpansionPins },
     { "/api/getKeyMatrixOptions", getKeyMatrixOptions },
+    { "/api/getExpanderInputs", getExpanderInputs },
     { "/api/setKeyMatrixOptions", setKeyMatrixOptions },
     { "/api/setHETriggerCalibrations", setHETriggerCalibrations },
     { "/api/getHETriggerCalibrations", getHETriggerCalibrations },

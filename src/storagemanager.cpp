@@ -124,10 +124,19 @@ void Storage::setInvertedPins(const GpioMappings& mappings)
 Mask_t Storage::getPressedGpios() const
 {
 	// real GPIOs are active low; matrix row/column GPIOs are wires, so their bits
-	// (and the bits above the real GPIOs) carry the matrix switches instead
+	// (and the bits above the real GPIOs) carry the matrix switches instead. GPIO
+	// expander inputs borrow free bits above the real GPIOs and of idle GPIOs.
 	const KeyMatrix& matrix = KeyMatrix::getInstance();
-	const Mask_t directPins = ((Mask_t{1} << NUM_BANK0_GPIOS) - 1) & ~matrix.getMatrixGpioMask();
-	return ((~gpio_get_all64() ^ invertedPins) & directPins) | matrix.getState();
+	const ExpanderInputs& expander = ExpanderInputs::getInstance();
+	const Mask_t directPins = ((Mask_t{1} << NUM_BANK0_GPIOS) - 1) &
+		~(matrix.getMatrixGpioMask() | expander.getBorrowedGpioMask());
+	return ((~gpio_get_all64() ^ invertedPins) & directPins) | matrix.getState() | expander.getState();
+}
+
+Mask_t Storage::getPressedGpioPins() const
+{
+	const Mask_t directPins = ((Mask_t{1} << NUM_BANK0_GPIOS) - 1) & ~KeyMatrix::getInstance().getMatrixGpioMask();
+	return (~gpio_get_all64() ^ invertedPins) & directPins;
 }
 
 void Storage::setFunctionalPinMappings()
@@ -176,6 +185,14 @@ const GpioMappings& Storage::getKeyMatrixMappings(const GpioMappings* profile) c
 	return config.gpioMappings;
 }
 
+const GpioMappings& Storage::getExpanderMappings(const GpioMappings* profile) const
+{
+	if (profile != nullptr && profile->expanderPinActions_count > 0 &&
+			profile->expanderPinActions_count == profile->expanderPinButtonMasks_count)
+		return *profile;
+	return config.gpioMappings;
+}
+
 void Storage::setVirtualPinMappings(const GpioMappings* profile)
 {
 	const GpioMappings& mappings = getKeyMatrixMappings(profile);
@@ -189,6 +206,18 @@ void Storage::setVirtualPinMappings(const GpioMappings* profile)
 		functionalPinMappings[matrix.getSwitchPin(i)] = unpackSwitchMapping(
 			i < mappings.matrixSwitchActions_count ? mappings.matrixSwitchActions[i] : 0,
 			i < mappings.matrixSwitchButtonMasks_count ? mappings.matrixSwitchButtonMasks[i] : 0);
+	}
+
+	// GPIO expander inputs, mapped like matrix switches
+	const GpioMappings& expanderMappings = getExpanderMappings(profile);
+	const ExpanderInputs& expander = ExpanderInputs::getInstance();
+	for (uint32_t i = 0; i < EXPANDER_MAX_PINS; i++) {
+		const int32_t pin = expander.getInputPin(i);
+		if (pin < 0)
+			continue;
+		functionalPinMappings[pin] = unpackSwitchMapping(
+			i < expanderMappings.expanderPinActions_count ? expanderMappings.expanderPinActions[i] : 0,
+			i < expanderMappings.expanderPinButtonMasks_count ? expanderMappings.expanderPinButtonMasks[i] : 0);
 	}
 }
 
@@ -215,9 +244,9 @@ void Storage::setBootModeFunctionalPinMappings()
 		mask |= getBootModeMask(mapping.pinMask, mapping.pinMaskHigh);
 	}
 
-	// keyboard matrix switches can be part of a boot combo too
+	// keyboard matrix switches and GPIO expander inputs can be part of a boot combo too
 	const KeyMatrix& matrix = KeyMatrix::getInstance();
-	Mask_t switchPins = 0;
+	Mask_t switchPins = ExpanderInputs::getInstance().getInputPinMask();
 	for (uint32_t i = 0; i < matrix.getSwitchCount(); i++) {
 		switchPins |= Mask_t{1} << matrix.getSwitchPin(i);
 	}

@@ -40,6 +40,7 @@
 #include "addons/he_trigger.h"
 #include "addons/tg16_input.h"
 #include "keymatrix.h"
+#include "expanderinputs.h"
 
 #include "CRC32.h"
 #include "FlashPROM.h"
@@ -1103,12 +1104,38 @@ void ConfigUtils::initUnsetPropertiesWithDefaults(Config& config)
         PCF8575_PIN12_DIRECTION,PCF8575_PIN13_DIRECTION,PCF8575_PIN14_DIRECTION,PCF8575_PIN15_DIRECTION
     };
 
-    for (uint16_t pin = 0; pin < PCF8575_PIN_COUNT; pin++) {
-        INIT_UNSET_PROPERTY(config.addonOptions.pcf8575Options.pins[pin], action, pcf8575Actions[pin]);
-        INIT_UNSET_PROPERTY(config.addonOptions.pcf8575Options.pins[pin], direction, pcf8575Directions[pin]);
+    // expander 1's pins take the board defaults; expander 2's start as unmapped inputs
+    for (uint16_t pin = 0; pin < EXPANDER_MAX_PINS; pin++) {
+        INIT_UNSET_PROPERTY(config.addonOptions.pcf8575Options.pins[pin], action,
+            pin < PCF8575_PIN_COUNT ? pcf8575Actions[pin] : GpioAction::NONE);
+        INIT_UNSET_PROPERTY(config.addonOptions.pcf8575Options.pins[pin], direction,
+            pin < PCF8575_PIN_COUNT ? pcf8575Directions[pin] : GpioDirection::GPIO_DIRECTION_INPUT);
     }
     // reminder that this must be set or else nanopb won't retain anything
-    config.addonOptions.pcf8575Options.pins_count = PCF8575_PIN_COUNT;
+    config.addonOptions.pcf8575Options.pins_count = EXPANDER_MAX_PINS;
+
+    // expander input pins are mapped per profile now (see expanderinputs.h). The
+    // base profile starts with the add-on's old input mappings; other profiles
+    // use the base profile's until they get their own.
+    {
+        GpioMappings& base = config.gpioMappings;
+        const PCF8575Options& pcf8575 = config.addonOptions.pcf8575Options;
+        for (pb_size_t i = base.expanderPinActions_count; i < std::size(base.expanderPinActions); i++) {
+            const GpioMappingInfo& pin = pcf8575.pins[i];
+            const bool input = pin.direction == GpioDirection::GPIO_DIRECTION_INPUT && pin.action > 0;
+            base.expanderPinActions[i] = packSwitchAction(input ? pin.action : GpioAction::NONE, input ? pin.customDpadMask : 0);
+            base.expanderPinButtonMasks[i] = input ? pin.customButtonMask : 0;
+        }
+        base.expanderPinActions_count = std::size(base.expanderPinActions);
+        base.expanderPinButtonMasks_count = std::size(base.expanderPinButtonMasks);
+        for (GpioMappings& profile : config.profileOptions.gpioMappingsSets) {
+            // a profile needs both halves of its mapping, or uses the base one
+            if (profile.expanderPinActions_count != profile.expanderPinButtonMasks_count) {
+                profile.expanderPinActions_count = 0;
+                profile.expanderPinButtonMasks_count = 0;
+            }
+        }
+    }
 
     // addonOptions.drv8833RumbleOptions
     INIT_UNSET_PROPERTY(config.addonOptions.drv8833RumbleOptions, enabled, !!DRV8833_RUMBLE_ENABLED);

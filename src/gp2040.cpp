@@ -13,6 +13,7 @@
 #include "types.h"
 #include "usbhostmanager.h"
 #include "keymatrix.h"
+#include "expanderinputs.h"
 
 // Inputs for Core0
 #include "addons/analog.h"
@@ -69,6 +70,9 @@ void GP2040::setup() {
 	// I2C & SPI rely on the system clock
 	PeripheralManager::getInstance().initSPI();
 	PeripheralManager::getInstance().initI2C();
+
+	// GPIO expander board inputs (they take pin mask bits the matrix left free)
+	ExpanderInputs::getInstance().setup();
 
 	Gamepad * gamepad = new Gamepad();
 	Gamepad * processedGamepad = new Gamepad();
@@ -174,16 +178,19 @@ void GP2040::setup() {
  */
 void GP2040::initializeStandardGpio() {
 	GpioMappingInfo* pinMappings = Storage::getInstance().getProfilePinMappings();
-	const KeyMatrix& matrix = KeyMatrix::getInstance();
+	// bits of matrix row/column GPIOs and bits borrowed by GPIO expander inputs aren't GPIO buttons
+	const Mask_t notGpioButtons = KeyMatrix::getInstance().getMatrixGpioMask() |
+		ExpanderInputs::getInstance().getBorrowedGpioMask();
 	buttonGpios = 0;
 	for (Pin_t pin = 0; pin < (Pin_t)NUM_INPUT_PINS; pin++)
 	{
 		// (NONE=-10, RESERVED=-5, ASSIGNED_TO_ADDON=0, everything else is ours)
 		if (pinMappings[pin].action > 0)
 		{
-			// keyboard matrix switches have no GPIO of their own (their pin may be a
-			// matrix row/column wire), but are debounced like any other button
-			if (pin < (Pin_t)NUM_BANK0_GPIOS && !matrix.ownsGpio(pin)) {
+			// keyboard matrix switches and GPIO expander inputs have no GPIO of their
+			// own (their pin bit may be a matrix wire's or an idle GPIO's), but are
+			// debounced like any other button
+			if (pin < (Pin_t)NUM_BANK0_GPIOS && !((notGpioButtons >> pin) & 1)) {
 				gpio_init(pin);             // Initialize pin
 				gpio_set_dir(pin, GPIO_IN); // Set as INPUT
 				gpio_pull_up(pin);          // Set as PULLUP
@@ -198,11 +205,12 @@ void GP2040::initializeStandardGpio() {
  */
 void GP2040::deinitializeStandardGpio() {
 	GpioMappingInfo* pinMappings = Storage::getInstance().getProfilePinMappings();
-	const KeyMatrix& matrix = KeyMatrix::getInstance();
+	const Mask_t notGpioButtons = KeyMatrix::getInstance().getMatrixGpioMask() |
+		ExpanderInputs::getInstance().getBorrowedGpioMask();
 	for (Pin_t pin = 0; pin < (Pin_t)NUM_BANK0_GPIOS; pin++)
 	{
 		// (NONE=-10, RESERVED=-5, ASSIGNED_TO_ADDON=0, everything else is ours)
-		if (pinMappings[pin].action > 0 && !matrix.ownsGpio(pin))
+		if (pinMappings[pin].action > 0 && !((notGpioButtons >> pin) & 1))
 		{
 			gpio_deinit(pin);
 		}
@@ -221,6 +229,7 @@ void GP2040::deinitializeStandardGpio() {
  */
 void GP2040::debounceGpioGetAll() {
 	KeyMatrix::getInstance().scan();
+	ExpanderInputs::getInstance().scan();
 	Mask_t rawGpios = Storage::getInstance().getPressedGpios();
 	Mask_t pressedGpios = rawGpios & buttonGpios;
 	Gamepad* gamepad = Storage::getInstance().GetGamepad();
@@ -474,6 +483,7 @@ GP2040::BootAction GP2040::getGpioMappedBootAction() {
 			break;
 	}
 	KeyMatrix::getInstance().scan();
+	ExpanderInputs::getInstance().scan();
 	Mask_t gpio = Storage::getInstance().getPressedGpios() & buttonGpios;
 
 	if (gpio == Storage::getBootModeMask(bootModeOptions.usbModePinMask, bootModeOptions.usbModePinMaskHigh)) {

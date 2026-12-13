@@ -235,6 +235,11 @@ message GpioMappings
     // the saved config (see keymatrix.h). A profile with none uses the base profile's.
     repeated uint32 matrixSwitchActions = 7 [(nanopb).max_count = 64, packed = true];
     repeated uint32 matrixSwitchButtonMasks = 8 [(nanopb).max_count = 64, packed = true];
+    // GPIO expander (PCF8575) input pin mappings of this profile, by expander pin
+    // index ((expander - 1) * 16 + pin), packed like the matrix switches. A
+    // profile with none uses the base profile's.
+    repeated uint32 expanderPinActions = 9 [(nanopb).max_count = 32, packed = true];
+    repeated uint32 expanderPinButtonMasks = 10 [(nanopb).max_count = 32, packed = true];
 }
 
 
@@ -899,7 +904,10 @@ message PCF8575Options
 {
     optional bool enabled = 1;
     optional int32 deprecatedI2cBlock = 2 [deprecated = true];
-    repeated GpioMappingInfo pins = 3 [(nanopb).max_count = 16];
+    // direction of every expander pin (expander 1's 16 pins, then expander 2's),
+    // and the button each output pin shows. Input pins are mapped per profile
+    // in GpioMappings.expanderPin*.
+    repeated GpioMappingInfo pins = 3 [(nanopb).max_count = 32];
 }
 
 message DRV8833RumbleOptions
