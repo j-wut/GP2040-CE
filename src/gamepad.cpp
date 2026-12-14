@@ -301,6 +301,10 @@ uint8_t __not_in_flash_func(Gamepad::invertDpadAxes)(uint8_t dpad)
 
 void __not_in_flash_func(Gamepad::process)()
 {
+	// Pre-SOCD directions, taken after the GPIO read and the input add-ons
+	// (Hall-effect, extenders, ...) so they include every input source
+	state.dpadOriginal = state.dpad;
+
 	// NOTE: Inverted X/Y-axis must run before SOCD and Dpad processing
 	state.dpad = invertDpadAxes(state.dpad);
 
