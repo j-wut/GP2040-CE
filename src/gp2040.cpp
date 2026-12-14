@@ -81,9 +81,9 @@ void GP2040::setup() {
 	GamepadOptions& gamepadOptions = Storage::getInstance().getGamepadOptions();
 	bool profileChanged = false;
 
-	bool gpioBootActionMatched = false;
+	bool bootModePinsMatched = false;
 	if (bootModeOptions.enabled) {
-		bootAction = getGpioMappedBootAction(gpioBootActionMatched);
+		bootAction = getGpioMappedBootAction(bootModePinsMatched);
 		if ( bootAction.profileNumber != gamepadOptions.profileNumber )
 			profileChanged = true;
 		gamepadOptions.profileNumber = bootAction.profileNumber;
@@ -145,10 +145,7 @@ void GP2040::setup() {
 	// used to make sure the same gamepad and add-on initialization steps still happen;
 	BootAction altBootAction = getButtonMappedBootAction();
 
-	// The GPIO-mapped selection only sees GPIO pins, read before any add-on runs. When it
-	// matched nothing, fall back to the button-mapped selection, which includes buttons
-	// that come from add-ons (Hall-effect triggers, GPIO expanders, ...)
-	if (!bootModeOptions.enabled || !gpioBootActionMatched) {
+	if (!bootModeOptions.enabled || !bootModePinsMatched) {
 		bootAction = altBootAction;
 	}
 
@@ -481,8 +478,8 @@ GP2040::BootAction GP2040::getButtonMappedBootAction() {
  * GPIO pins are initialized by constructing a temporary, virtual profile using BootModeOptions and
  * de-initialized before returning the BootAction.
  */
-GP2040::BootAction GP2040::getGpioMappedBootAction(bool& matched) {
-	matched = true;
+GP2040::BootAction GP2040::getGpioMappedBootAction(bool& bootModePinsMatched) {
+	bootModePinsMatched = true;
 	Storage::getInstance().setBootModeFunctionalPinMappings();
 	initializeStandardGpio();
 
@@ -525,7 +522,7 @@ GP2040::BootAction GP2040::getGpioMappedBootAction(bool& matched) {
 		}
 	}
 
-	matched = false;
+	bootModePinsMatched = false;
 
 	deinitializeStandardGpio();
 	return action;

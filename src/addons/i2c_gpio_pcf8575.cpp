@@ -40,8 +40,6 @@ void PCF8575Addon::setup() {
     }
 }
 
-// Inputs are read before the gamepad is processed, like GPIO buttons, so extender
-// buttons go through SOCD cleaning and the d-pad modes
 void PCF8575Addon::preprocess()
 {
     Gamepad * gamepad = Storage::getInstance().GetGamepad();
@@ -96,7 +94,6 @@ void PCF8575Addon::preprocess()
     if (inputButtonA2) gamepad->state.buttons |= GAMEPAD_MASK_A2;
 }
 
-// Outputs mirror the final (processed) gamepad state
 void PCF8575Addon::process()
 {
     Gamepad * gamepad = Storage::getInstance().GetGamepad();

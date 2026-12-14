@@ -930,8 +930,7 @@ public:
     // True if the trigger is on a scanned multiplexer with an ADC pin
     static bool isTriggerScanned(const HETriggerOptions & options, uint32_t index);
 private:
-    void scan(bool applyButtons, bool applyOtherActions);
-    static bool isButtonAction(GpioAction action);
+    void scan(bool applyActions);
     void selectChannel(uint8_t mux, uint8_t channel);
     uint16_t emaSmoothing(uint16_t value, uint16_t previous);
     int muxTotal;
