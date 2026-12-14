@@ -301,6 +301,8 @@ uint8_t __not_in_flash_func(Gamepad::invertDpadAxes)(uint8_t dpad)
 
 void __not_in_flash_func(Gamepad::process)()
 {
+	state.dpadOriginal = state.dpad;
+
 	// NOTE: Inverted X/Y-axis must run before SOCD and Dpad processing
 	state.dpad = invertDpadAxes(state.dpad);
 

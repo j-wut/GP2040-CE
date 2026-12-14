@@ -2464,6 +2464,190 @@ static const uint32_t FOOTER_MAGIC = 0xd2f1e365;
 
 static_assert(std::size(GpioMappings{}.pins) >= NUM_BANK0_GPIOS, "GpioMappings.pins max_count is smaller than NUM_BANK0_GPIOS for this platform");
 
+struct EncodedField
+{
+    const uint8_t* start;
+    const uint8_t* valueStart;
+    const uint8_t* end;
+    uint32_t fieldNumber;
+    uint32_t wireType;
+    uint64_t lengthOrValue;
+};
+
+static bool readWireVarint(const uint8_t*& cursor, const uint8_t* dataEnd, uint64_t& value)
+{
+    value = 0;
+    for (int bitShift = 0; bitShift < 64 && cursor < dataEnd; bitShift += 7)
+    {
+        const uint8_t varintByte = *cursor++;
+        value |= (uint64_t)(varintByte & 0x7F) << bitShift;
+        if (!(varintByte & 0x80)) return true;
+    }
+    return false;
+}
+
+static size_t writeWireVarint(uint64_t value, uint8_t* output)
+{
+    size_t bytesWritten = 0;
+    do
+    {
+        uint8_t varintByte = value & 0x7F;
+        value >>= 7;
+        if (value) varintByte |= 0x80;
+        if (output) output[bytesWritten] = varintByte;
+        bytesWritten++;
+    } while (value);
+    return bytesWritten;
+}
+
+static bool readEncodedField(const uint8_t*& cursor, const uint8_t* dataEnd, EncodedField& field)
+{
+    field.start = cursor;
+    uint64_t fieldKey;
+    if (!readWireVarint(cursor, dataEnd, fieldKey)) return false;
+    field.fieldNumber = fieldKey >> 3;
+    field.wireType = fieldKey & 7;
+    field.valueStart = cursor;
+    field.lengthOrValue = 0;
+    switch (field.wireType)
+    {
+        case PB_WT_VARINT:
+            if (!readWireVarint(cursor, dataEnd, field.lengthOrValue)) return false;
+            break;
+        case PB_WT_64BIT:
+            cursor += 8;
+            break;
+        case PB_WT_32BIT:
+            cursor += 4;
+            break;
+        case PB_WT_STRING:
+            if (!readWireVarint(cursor, dataEnd, field.lengthOrValue)) return false;
+            if (field.lengthOrValue > (uint64_t)(dataEnd - cursor)) return false;
+            cursor += field.lengthOrValue;
+            break;
+        default:
+            return false;
+    }
+    if (cursor > dataEnd) return false;
+    field.end = cursor;
+    return true;
+}
+
+static bool isRepeatedUnpackedEntry(const pb_field_iter_t& fieldDescriptor, const EncodedField& field)
+{
+    const bool isPackedArray = field.wireType == PB_WT_STRING &&
+                               PB_LTYPE(fieldDescriptor.type) <= PB_LTYPE_LAST_PACKABLE;
+    return PB_HTYPE(fieldDescriptor.type) == PB_HTYPE_REPEATED && !isPackedArray;
+}
+
+static bool decodesIntoCurrentLayout(const pb_msgdesc_t* messageDescriptor, const EncodedField& field, void* scratchMessage)
+{
+    pb_istream_t fieldStream = pb_istream_from_buffer(field.start, field.end - field.start);
+    return pb_decode(&fieldStream, messageDescriptor, scratchMessage);
+}
+
+static size_t copyDecodableFields(const pb_msgdesc_t* messageDescriptor, const uint8_t* dataStart, const uint8_t* dataEnd,
+                                  uint8_t* output, void* scratchMessage)
+{
+    pb_size_t repeatedEntryCounts[256] = {};
+    size_t outputSize = 0;
+    const uint8_t* cursor = dataStart;
+    EncodedField field;
+    while (cursor < dataEnd && readEncodedField(cursor, dataEnd, field))
+    {
+        pb_field_iter_t fieldDescriptor;
+        const bool isKnownField = pb_field_iter_begin(&fieldDescriptor, messageDescriptor, scratchMessage) &&
+                                  pb_field_iter_find(&fieldDescriptor, field.fieldNumber);
+
+        const bool exceedsArraySize = isKnownField && isRepeatedUnpackedEntry(fieldDescriptor, field) &&
+                                      fieldDescriptor.index < 256 &&
+                                      repeatedEntryCounts[fieldDescriptor.index]++ >= fieldDescriptor.array_size;
+        if (exceedsArraySize) continue;
+
+        if (!isKnownField || decodesIntoCurrentLayout(messageDescriptor, field, scratchMessage))
+        {
+            const size_t fieldSize = field.end - field.start;
+            if (output) memcpy(output + outputSize, field.start, fieldSize);
+            outputSize += fieldSize;
+            continue;
+        }
+
+        const bool isSubmessage = field.wireType == PB_WT_STRING &&
+                                  PB_LTYPE_IS_SUBMSG(fieldDescriptor.type) && fieldDescriptor.submsg_desc;
+        if (!isSubmessage) continue;
+
+        const uint8_t* submessageStart = field.end - field.lengthOrValue;
+        const size_t fieldKeySize = field.valueStart - field.start;
+        const size_t decodableSubmessageSize =
+            copyDecodableFields(fieldDescriptor.submsg_desc, submessageStart, field.end, nullptr, scratchMessage);
+        if (output) memcpy(output + outputSize, field.start, fieldKeySize);
+        outputSize += fieldKeySize;
+        outputSize += writeWireVarint(decodableSubmessageSize, output ? output + outputSize : nullptr);
+        if (output) copyDecodableFields(fieldDescriptor.submsg_desc, submessageStart, field.end, output + outputSize, scratchMessage);
+        outputSize += decodableSubmessageSize;
+    }
+    return outputSize;
+}
+
+static bool findEncodedSubmessage(const uint8_t*& submessageStart, const uint8_t*& submessageEnd,
+                                  const uint32_t* fieldNumberPath, size_t pathLength)
+{
+    for (size_t pathIndex = 0; pathIndex < pathLength; pathIndex++)
+    {
+        bool foundSubmessage = false;
+        EncodedField field;
+        while (!foundSubmessage && submessageStart < submessageEnd &&
+               readEncodedField(submessageStart, submessageEnd, field))
+        {
+            foundSubmessage = field.wireType == PB_WT_STRING && field.fieldNumber == fieldNumberPath[pathIndex];
+        }
+        if (!foundSubmessage) return false;
+        submessageStart = field.end - field.lengthOrValue;
+        submessageEnd = field.end;
+    }
+    return true;
+}
+
+static bool hasFieldsPastCurrentAnalogLayout(const uint8_t* configDataStart, const uint8_t* configDataEnd)
+{
+    static const uint32_t analogOptionsPath[] = { Config_addonOptions_tag, AddonOptions_analogOptions_tag };
+    const uint8_t* analogOptionsStart = configDataStart;
+    const uint8_t* analogOptionsEnd = configDataEnd;
+    if (!findEncodedSubmessage(analogOptionsStart, analogOptionsEnd, analogOptionsPath, 2)) return false;
+
+    EncodedField field;
+    while (analogOptionsStart < analogOptionsEnd && readEncodedField(analogOptionsStart, analogOptionsEnd, field))
+    {
+        if (field.fieldNumber > AnalogOptions_joystick_max_y2_tag) return true;
+    }
+    return false;
+}
+
+static void resetJoystickCalibration(AnalogOptions& analogOptions)
+{
+    analogOptions.has_joystick_min_x = analogOptions.has_joystick_max_x = false;
+    analogOptions.has_joystick_min_y = analogOptions.has_joystick_max_y = false;
+    analogOptions.has_joystick_min_x2 = analogOptions.has_joystick_max_x2 = false;
+    analogOptions.has_joystick_min_y2 = analogOptions.has_joystick_max_y2 = false;
+}
+
+static bool decodeOnlyCompatibleSettings(const uint8_t* configDataStart, const uint8_t* configDataEnd, Config& config)
+{
+    const size_t compatibleDataSize =
+        copyDecodableFields(Config_fields, configDataStart, configDataEnd, nullptr, &config);
+    uint8_t* compatibleData = new uint8_t[compatibleDataSize > 0 ? compatibleDataSize : 1];
+    copyDecodableFields(Config_fields, configDataStart, configDataEnd, compatibleData, &config);
+    pb_istream_t compatibleDataStream = pb_istream_from_buffer(compatibleData, compatibleDataSize);
+    const bool decoded = pb_decode(&compatibleDataStream, Config_fields, &config);
+    delete[] compatibleData;
+
+    if (decoded && hasFieldsPastCurrentAnalogLayout(configDataStart, configDataEnd))
+    {
+        resetJoystickCalibration(config.addonOptions.analogOptions);
+    }
+    return decoded;
+}
+
 static bool loadConfigInner(Config& config)
 {
     config = Config Config_init_zero;
@@ -2494,7 +2678,12 @@ static bool loadConfigInner(Config& config)
 
     // We are now sufficiently confident that the data is valid so we run the deserialization
     pb_istream_t inputStream = pb_istream_from_buffer(dataPtr, footer.dataSize);
-    return pb_decode(&inputStream, Config_fields, &config);
+    if (pb_decode(&inputStream, Config_fields, &config))
+    {
+        return true;
+    }
+
+    return decodeOnlyCompatibleSettings(dataPtr, dataPtr + footer.dataSize, config);
 }
 
 void ConfigUtils::load(Config& config)
